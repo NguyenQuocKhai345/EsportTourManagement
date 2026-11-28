@@ -23,6 +23,11 @@ export class CreateTournamentDto {
   @IsString()
   description?: string;
 
+  @ApiPropertyOptional({ description: 'Thể lệ chung của giải đấu' })
+  @IsOptional()
+  @IsString()
+  generalRules?: string;
+
   @ApiPropertyOptional({
     enum: TournamentStatus,
     default: TournamentStatus.DRAFT,
@@ -53,6 +58,11 @@ export class UpdateTournamentDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @ApiPropertyOptional({ description: 'Thể lệ chung của giải đấu' })
+  @IsOptional()
+  @IsString()
+  generalRules?: string;
 
   @ApiPropertyOptional({ enum: TournamentStatus })
   @IsOptional()
