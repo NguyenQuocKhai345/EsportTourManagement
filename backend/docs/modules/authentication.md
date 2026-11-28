@@ -11,7 +11,7 @@ Base path `/api/v1/auth`:
 | Method | Path | Quyền | Ý nghĩa |
 |---|---|---|---|
 | POST | `/login` | Public | Phone/password qua Local strategy; trả access/refresh credentials theo service. |
-| POST | `/register` | Public | Tạo tài khoản player theo registration DTO. |
+| POST | `/register` | Public | Tạo tài khoản và đăng nhập; nhận `role` là `PLAYER`, `BTC` hoặc `REFEREE`. |
 | POST | `/refresh` | Public | Đổi refresh token theo deviceId. |
 | POST | `/logout` | Authenticated | Revoke session thiết bị hiện tại. |
 | POST | `/logout-all-devices` | Authenticated | Revoke các session của user hiện tại. |
@@ -23,6 +23,8 @@ Base path `/api/v1/auth`:
 - Refresh token thô chỉ trả cho client; DB lưu hash, deviceId, expiry, current/revoked flags, revoked reason và timestamps.
 - Refresh/reuse/revocation phải tuân theo logic đang có trong `AuthService`; không tự tạo auth flow song song trong module nghiệp vụ.
 - `Role` hiện là một enum trên User (`ADMIN`, `BTC`, `PLAYER`, `REFEREE`), mỗi tài khoản một role theo schema.
+- Đăng ký công khai chỉ được chọn `PLAYER`, `BTC` hoặc `REFEREE`; nếu bỏ qua `role`, tài khoản được tạo với `PLAYER`. Không cho đăng ký công khai role `ADMIN`.
+- Role được chốt khi tạo tài khoản. API cập nhật hồ sơ không nhận `role`; API admin chỉ chỉ định role lúc tạo tài khoản mới và không có API đổi role cho tài khoản đã tồn tại.
 
 ## Quyền truy cập
 
