@@ -29,8 +29,8 @@ Category name unique trong một tournament. Game phải tồn tại/active theo
 
 ## Lifecycle và quyền
 
-Category lifecycle phụ thuộc Tournament; category không có status riêng. Thao tác ghi chỉ khi tournament của BTC còn cho phép chỉnh sửa. Đọc category xác minh tournamentId/categoryId khớp nhau. Thay đổi rank bounds bị chặn sau khi category có team. Rank bounds hiện được lưu và validate cấu hình; chưa tự kiểm tra người chơi có đạt rank khi đăng ký vì Game Profile chưa kết nối vào luồng này. Các eligibility rule tự do vẫn chỉ là mô tả.
+Category lifecycle phụ thuộc Tournament; category không có status riêng. Thao tác ghi chỉ khi tournament của BTC còn cho phép chỉnh sửa. Đọc category xác minh tournamentId/categoryId khớp nhau. Thay đổi rank bounds bị chặn sau khi category có team. Các eligibility rule tự do vẫn chỉ là mô tả.
 
 ## Ranh giới
 
-Category sở hữu game, participation type và roster/team limits; Team service dùng chúng khi tạo/quản lý roster. Cập nhật category có thể ảnh hưởng Team, cần xem quan hệ và trạng thái tournament trước khi thêm rule mới.
+Category sở hữu game, participation type, roster/team limits và rank bounds. Registration yêu cầu profile active cho game tương ứng của mọi thành viên; khi có rank bounds, rank hiện tại phải nằm trong khoảng. Thay đổi category vẫn phụ thuộc trạng thái tournament và team hiện có.

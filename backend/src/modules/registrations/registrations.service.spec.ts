@@ -38,6 +38,13 @@ describe('RegistrationsService', () => {
         tournament: {
           findUnique: jest.fn(),
         },
+        playerRating: {
+          findMany: jest.fn().mockResolvedValue([
+            { userId: 101, currentRank: null },
+            { userId: 102, currentRank: null },
+            { userId: 103, currentRank: null },
+          ]),
+        },
         auditLog: {
           create: jest.fn(),
         },
@@ -76,12 +83,19 @@ describe('RegistrationsService', () => {
         id: 5,
         minPlayers: 3,
         maxPlayers: 5,
+        gameId: 25,
+        rankMin: null,
+        rankMax: null,
         tournament: {
           id: 100,
           status: TournamentStatus.REGISTRATION_OPEN,
         },
       },
-      members: [{ id: 1, leftAt: null }, { id: 2, leftAt: null }, { id: 3, leftAt: null }],
+      members: [
+        { id: 1, userId: 101, leftAt: null },
+        { id: 2, userId: 102, leftAt: null },
+        { id: 3, userId: 103, leftAt: null },
+      ],
       registration: null,
     };
 
@@ -109,7 +123,9 @@ describe('RegistrationsService', () => {
     it('ném lỗi ForbiddenException nếu không phải Captain', async () => {
       prisma.client.team.findUnique.mockResolvedValue(mockTeam);
 
-      await expect(service.submit(1, 999, {})).rejects.toThrow(ForbiddenException);
+      await expect(service.submit(1, 999, {})).rejects.toThrow(
+        ForbiddenException,
+      );
     });
 
     it('ném lỗi BadRequestException nếu giải đấu không mở đăng ký', async () => {
@@ -122,7 +138,9 @@ describe('RegistrationsService', () => {
       };
       prisma.client.team.findUnique.mockResolvedValue(closedTeam);
 
-      await expect(service.submit(1, 10, {})).rejects.toThrow(BadRequestException);
+      await expect(service.submit(1, 10, {})).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('ném lỗi BadRequestException nếu số lượng thành viên vi phạm minPlayers', async () => {
@@ -132,7 +150,9 @@ describe('RegistrationsService', () => {
       };
       prisma.client.team.findUnique.mockResolvedValue(smallTeam);
 
-      await expect(service.submit(1, 10, {})).rejects.toThrow(BadRequestException);
+      await expect(service.submit(1, 10, {})).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('ném lỗi ConflictException nếu đội đã có đơn PENDING', async () => {
@@ -142,7 +162,9 @@ describe('RegistrationsService', () => {
       };
       prisma.client.team.findUnique.mockResolvedValue(pendingTeam);
 
-      await expect(service.submit(1, 10, {})).rejects.toThrow(ConflictException);
+      await expect(service.submit(1, 10, {})).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 
@@ -230,9 +252,9 @@ describe('RegistrationsService', () => {
     it('ném lỗi ForbiddenException nếu BTC không sở hữu giải đấu', async () => {
       prisma.client.registration.findUnique.mockResolvedValue(mockRegistration);
 
-      await expect(
-        service.approve(50, 999, Role.BTC, {}),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.approve(50, 999, Role.BTC, {})).rejects.toThrow(
+        ForbiddenException,
+      );
     });
   });
 
@@ -247,6 +269,13 @@ describe('RegistrationsService', () => {
           category: {
             tournament: { id: 100, organizerId: 2 },
           },
+        },
+        playerRating: {
+          findMany: jest.fn().mockResolvedValue([
+            { userId: 101, currentRank: null },
+            { userId: 102, currentRank: null },
+            { userId: 103, currentRank: null },
+          ]),
         },
       };
 

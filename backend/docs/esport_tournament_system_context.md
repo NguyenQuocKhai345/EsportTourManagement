@@ -290,31 +290,15 @@ người có thẩm quyền.
 
 ## 8. Rating, seeding và prediction
 
-`PLAYER_RATINGS` lưu rating theo cặp user/game, không phải một rating
-chung cho tất cả trò chơi. `RATING_HISTORY` lưu lịch sử thay đổi, có thể
-liên kết match tạo ra thay đổi.
+`PLAYER_RATINGS` lưu Player Game Profile cùng Game Rating và System Rating theo cặp user/game. `GAME_RATING_CONFIGS` giữ caps và phiên bản công thức theo game. `RATING_HISTORY` lưu thay đổi System Rating và có thể liên kết match.
 
-Team rating có thể được suy ra từ rating thành viên (trung bình hoặc
-trung bình có trọng số), nhưng cách tính chưa chốt. 
+Game Rating dùng công thức `0.4 * RankScore + 0.15 * ExperienceScore + 0.2 * MatchScore + 0.25 * WinRateScore`, thang 0–100. ExperienceScore là `yearsPlaying / tuổi game hiện tại * 100`; ngày ra mắt được lưu trong `Game.releaseDate`, tuổi được tính lại theo ngày UTC hiện tại và số năm khai báo không được vượt tuổi game. Lần tạo profile đầu tiên khởi tạo System Rating bằng Game Rating và ghi lịch sử nguồn `USER_PROVIDED`; các lần sửa profile chỉ cập nhật Game Rating. MatchScore mặc định chuẩn hóa theo 2.000 trận.
 
-Rating dùng hỗ trợ seeding ban đầu của stage đầu tiên. Các stage sau dựa
-trên kết quả và đội đi tiếp từ stage trước, không tự động xếp lại theo
-rating ban đầu.
+AI assessment dự kiến xem Game Rating và System Rating là hai nguồn độc lập, đánh giá độ mới profile và lượng bằng chứng thi đấu, rồi giải thích nguồn được ưu tiên cùng mức tin cậy. AI assessment chưa triển khai. Backend có service nội bộ ghi System Rating cho trận đã hoàn tất, nhưng chưa có Match result API gọi thao tác đó. Dữ liệu cũ không tự giảm điểm chỉ vì lâu chưa cập nhật.
 
-Sau giải cập nhật lại ratting dựa vào rating trước giải và kết quả thi đấu cho player, rating ban đầu khi tạo tài khoản là do người chơi cung cấp, dựa vào số liệu cụ thể của game như rank hiện tại, số năm chơi game, số trận đã chơi.
+Team rating chưa có công thức được xác nhận. Rating hỗ trợ seeding ban đầu; stage sau dựa trên kết quả và đội đi tiếp từ stage trước.
 
-Hai bảng seeding: - `SEEDING_RUNS`: metadata của một lần chạy. -
-`SEEDING_RUN_ITEMS`: kết quả theo từng team trong lần chạy.
-
-Đây là quan hệ cha-con của một run, không có nghĩa phải seeding hai lần.
-Item có thể lưu `suggested_seed` do AI đề xuất và `final_seed` do BTC
-xác nhận/chỉnh sửa. Nếu chỉ cho phép một seeding chính thức ở stage đầu,
-có thể có ràng buộc tương ứng.
-
-`MATCH_PREDICTIONS` lưu dự đoán AI về trận, đội được dự đoán thắng, xác
-suất/độ tin cậy, thời điểm và thông tin model nếu cần. Prediction không
-phải kết quả chính thức và không được ghi đè winner.
-
+Hai bảng seeding: `SEEDING_RUNS` lưu metadata của một lần chạy; `SEEDING_RUN_ITEMS` lưu đề xuất theo team và giá trị seeding cuối đã được BTC xác nhận. `MATCH_PREDICTIONS` lưu dự đoán, xác suất/độ tin cậy và model; prediction không phải kết quả chính thức và không ghi đè winner.
 ## 9. Các chức năng AI
 
 AI hiện được định hướng dùng LLM hoặc RAG, embedding, retrieval và các logic đánh

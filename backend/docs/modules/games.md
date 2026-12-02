@@ -31,4 +31,4 @@ Tên và slug được trim/validate; trùng unique được chuyển thành con
 
 ## Ranh giới
 
-Game là catalog metadata và nguồn rank choices cho Player Game Profile tương lai. `Category.rankMinId`/`rankMaxId` tham chiếu rank catalog để BTC đặt khoảng rank; service kiểm tra cả hai cùng được chọn, đang active, thuộc game của category và đúng thứ tự. Đổi rank bounds bị chặn khi category đã có team. Hệ thống hiện lưu/validate giới hạn nhưng chưa áp dụng điều kiện này vào đăng ký vì Player Game Profile chưa được nối vào registration flow.
+Player Game Profile uses GameRank as its rank catalog. `Game.releaseDate` provides the dynamic maximum experience years for the five seeded games; custom games without a release date use `GameRatingConfig.experienceCapYears` as a fallback. `seed:games` stores the release dates and a current-age snapshot in that fallback field. `matchesCap` defaults to 2,000. Registration checks each member's profile and rank range when the category has rank bounds.

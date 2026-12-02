@@ -9,6 +9,7 @@ Tài liệu này là bản đồ bối cảnh cho các phiên làm việc với 
 3. Tài liệu module tương ứng với chức năng đang sửa:
    - [Authentication](./modules/authentication.md)
    - [User profile](./modules/user-profile.md)
+   - [Player Game Profiles](./modules/player-game-profiles.md)
    - [Admin users](./modules/admin-users.md)
    - [Games](./modules/games.md)
    - [Tournaments](./modules/tournaments.md)

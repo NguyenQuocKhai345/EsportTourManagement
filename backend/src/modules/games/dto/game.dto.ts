@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import { ParticipationType } from '../../../generated/prisma/enums';
 import {
   IsBoolean,
+  IsDate,
   IsEnum,
   IsOptional,
   IsString,
@@ -27,6 +29,12 @@ export class CreateGameDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @ApiPropertyOptional({ type: String, format: 'date', example: '2020-06-02' })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  releaseDate?: Date | null;
 }
 
 export class UpdateGameDto {
@@ -56,4 +64,10 @@ export class UpdateGameDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ type: String, format: 'date', example: '2020-06-02' })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  releaseDate?: Date | null;
 }

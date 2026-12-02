@@ -20,6 +20,7 @@ export class GamesService {
         slug: true,
         description: true,
         participationType: true,
+        releaseDate: true,
         isActive: includeInactive,
         ranks: {
           where: includeInactive ? undefined : { isActive: true },
@@ -69,6 +70,7 @@ export class GamesService {
           slug,
           description: input.description,
           participationType: input.participationType,
+          releaseDate: input.releaseDate,
         },
         include: { ranks: { orderBy: { sortOrder: 'asc' } } },
       });
@@ -125,6 +127,9 @@ export class GamesService {
             ? { participationType: input.participationType }
             : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          ...(input.releaseDate !== undefined
+            ? { releaseDate: input.releaseDate }
+            : {}),
         },
         include: { ranks: { orderBy: { sortOrder: 'asc' } } },
       });

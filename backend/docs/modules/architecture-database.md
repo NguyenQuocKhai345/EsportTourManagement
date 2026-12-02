@@ -2,7 +2,7 @@
 
 ## Trạng thái implementation
 
-Backend hiện là NestJS modular monolith dùng Prisma và PostgreSQL. Module API hiện diện trong `backend/src/modules`: `admin-users`, `categories`, `games`, `teams`, `tournaments`, `user`. Authentication nằm riêng tại `backend/src/auth`. Các module stages, matches, registrations, referee operations, disputes, ratings, seeding, prediction, notification và audit workflow chưa có API module tương ứng trong `src/modules`; schema có một số bảng dành cho các giai đoạn sau.
+Backend hiện là NestJS modular monolith dùng Prisma và PostgreSQL. Module API hiện diện trong `backend/src/modules`: `admin-users`, `categories`, `games`, `player-game-profiles`, `registrations`, `teams`, `tournaments`, `user`. Authentication nằm riêng tại `backend/src/auth`. Các module stages, matches, referee operations, disputes, seeding, prediction, notification và audit workflow chưa có API module tương ứng trong `src/modules`; schema có một số bảng dành cho các giai đoạn sau.
 
 ## Cấu trúc request
 
@@ -17,10 +17,10 @@ Prefix version API là `/api/v1`. `@Public()` đánh dấu route bỏ authentica
 | Identity | `User`, `RefreshToken` | Hồ sơ, role/status; refresh session theo user/device, lưu token hash và revoke metadata. |
 | Competition setup | `Tournament`, `Game`, `GameRank`, `Category`, `CategoryEligibilityRule`, `RuleDocument`, `RuleChunk`, `TournamentReferee` | Giải do organizer sở hữu; game catalog có loại hình chính và rank catalog có thứ tự/điểm chuẩn hóa; category gắn game và tournament, chứa luật/điều kiện; thể lệ chung/riêng có chunks; danh sách referee cấp giải. |
 | Team | `Team`, `TeamMember`, `TeamJoinRequest`, `AICandidateRankingRun`, `AICandidateRankingItem` | Team thuộc category, captain; membership hiện tại/soft removal; join request kiêm lịch sử gia nhập; ranking run tham chiếu candidate/request. |
-| Tournament application | `Registration`, `RegistrationRosterChange`, `RegistrationAIReview` | Hồ sơ team đăng ký, roster change, AI review. API registration chưa có module hiện tại. |
+| Tournament application | `Registration`, `RegistrationRosterChange`, `RegistrationAIReview` | Hồ sơ team đăng ký, roster change, AI review. Registration APIs đã có module; workflow AI review/roster change đầy đủ chưa triển khai. |
 | Competition execution | `Stage`, `StageGroup`, `StageStanding`, `Match`, `MatchGame`, `MatchAdvancement`, `MatchReschedule`, `MatchReferee`, `MatchResultSubmission`, `MatchResultConfirmation` | Stage/bracket/match, slot, game con, advancement, lịch, trọng tài theo match, result submission/confirmation. Schema hiện có; API module chưa triển khai. |
 | Dispute | `Dispute`, `DisputeEvidence`, `DisputeEvent`, `DisputeAISuggestion`, `DisputeAICitation` | Khiếu nại, chứng cứ, timeline và gợi ý/citation AI. Schema hiện có; API module chưa triển khai. |
-| Player metrics | `PlayerRating`, `RatingHistory`, `SeedingRun`, `SeedingRunItem`, `MatchPrediction` | Rating theo user/game, lịch sử, seeding run/items, prediction. Schema hiện có; API module chưa triển khai. |
+| Player metrics | `PlayerRating`, `GameRatingConfig`, `RatingHistory`, `SeedingRun`, `SeedingRunItem`, `MatchPrediction` | Player Game Profile APIs đã triển khai; seeding/prediction chưa có API. |
 | Platform | `Notification`, `NotificationRecipient`, `AuditLog` | Notification/audit storage; không đồng nghĩa toàn bộ workflow/API đã được implement. |
 
 Chi tiết cột, quan hệ, indexes và FK chuẩn nằm trong `prisma/schema.prisma`; schema/migrations là nguồn quyết định cấu trúc vật lý. Tài liệu module nên nêu các cột nghiệp vụ trọng tâm thay vì sao chép toàn bộ DDL.

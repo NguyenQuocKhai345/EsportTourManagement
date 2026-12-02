@@ -269,6 +269,7 @@ model Game {
   slug              String            @unique @db.VarChar(120)
   description       String?           @db.Text
   participationType ParticipationType @default(TEAM)
+  releaseDate       DateTime?         @db.Date
   isActive          Boolean           @default(true)
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -276,6 +277,7 @@ model Game {
   categories    Category[]
   playerRatings PlayerRating[]
   ranks         GameRank[]
+  ratingConfig  GameRatingConfig?
 
   @@map("games")
 }
@@ -293,14 +295,29 @@ model GameRank {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  game             Game       @relation(fields: [gameId], references: [id], onDelete: Cascade)
-  minForCategories Category[] @relation("CategoryRankMin")
-  maxForCategories Category[] @relation("CategoryRankMax")
+  game             Game           @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  minForCategories Category[]     @relation("CategoryRankMin")
+  maxForCategories Category[]     @relation("CategoryRankMax")
+  playerRatings    PlayerRating[]
 
   @@unique([gameId, code])
   @@index([gameId, sortOrder])
   @@index([gameId, rankScore])
   @@map("game_ranks")
+}
+
+model GameRatingConfig {
+  id                 Int      @id @default(autoincrement())
+  gameId             Int      @unique
+  experienceCapYears Float    @default(10)
+  matchesCap         Int      @default(2000)
+  formulaVersion     String   @default("v1") @db.VarChar(30)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@map("game_rating_configs")
 }
 
 model Category {
@@ -888,35 +905,52 @@ model DisputeAICitation {
 }
 
 model PlayerRating {
-  id               Int       @id @default(autoincrement())
-  userId           Int
-  gameId           Int
-  rating           Float     @default(0)
-  initialRank      String?   @db.VarChar(100)
-  yearsPlaying     Float?
-  matchesPlayed    Int?
-  lastCalculatedAt DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                    Int       @id @default(autoincrement())
+  userId                Int
+  gameId                Int
+  legacyRating          Float     @default(0) @map("rating")
+  gameRating            Float?
+  systemRating          Float?
+  currentRankId         Int?
+  initialRank           String?   @db.VarChar(100)
+  rankPoints            Float?
+  rankSeason            String?   @db.VarChar(80)
+  rankUpdatedAt         DateTime?
+  gameAccountName       String?   @db.VarChar(100)
+  gameAccountId         String?   @db.VarChar(100)
+  yearsPlaying          Float?
+  matchesPlayed         Int?
+  winRate               Float?
+  isActive              Boolean   @default(true)
+  gameRatingUpdatedAt   DateTime?
+  systemRatingUpdatedAt DateTime?
+  lastCalculatedAt      DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  game    Game            @relation(fields: [gameId], references: [id], onDelete: Cascade)
-  history RatingHistory[]
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game        Game            @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  currentRank GameRank?       @relation(fields: [currentRankId], references: [id], onDelete: Restrict)
+  history     RatingHistory[]
 
   @@unique([userId, gameId])
-  @@index([gameId, rating])
+  @@index([userId, isActive])
+  @@index([gameId, legacyRating])
+  @@index([gameId, systemRating])
+  @@index([currentRankId])
   @@map("player_ratings")
 }
 
 model RatingHistory {
-  id             Int          @id @default(autoincrement())
-  playerRatingId Int
-  matchId        Int?
-  previousRating Float?
-  newRating      Float
-  source         RatingSource
-  reason         String?      @db.Text
-  createdAt      DateTime     @default(now())
+  id                 Int          @id @default(autoincrement())
+  playerRatingId     Int
+  matchId            Int?
+  previousRating     Float?
+  newRating          Float
+  source             RatingSource
+  ratingScaleVersion Int          @default(1)
+  reason             String?      @db.Text
+  createdAt          DateTime     @default(now())
 
   playerRating PlayerRating @relation(fields: [playerRatingId], references: [id], onDelete: Cascade)
   match        Match?       @relation(fields: [matchId], references: [id], onDelete: SetNull)

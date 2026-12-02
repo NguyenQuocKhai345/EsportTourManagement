@@ -34,9 +34,12 @@ export class RegistrationsService {
         where: { id: teamId },
         include: {
           category: {
-            include: { tournament: true },
+            include: { tournament: true, rankMin: true, rankMax: true },
           },
-          members: { where: { leftAt: null } },
+          members: {
+            where: { leftAt: null },
+            select: { id: true, userId: true },
+          },
           registration: true,
         },
       });
@@ -90,6 +93,52 @@ export class RegistrationsService {
         throw new BadRequestException(
           `Số lượng thành viên trong đội (${activeMembersCount}) không đáp ứng quy định của hạng mục (tối thiểu ${team.category.minPlayers}, tối đa ${team.category.maxPlayers} người).`,
         );
+      }
+
+      const memberIds = team.members.map((member: any) => member.userId);
+      const profiles = await tx.playerRating.findMany({
+        where: {
+          userId: { in: memberIds },
+          gameId: team.category.gameId,
+          isActive: true,
+          gameRating: { not: null },
+        },
+        select: {
+          userId: true,
+          currentRank: { select: { sortOrder: true, isActive: true } },
+        },
+      });
+      const profilesByUser = new Map(
+        profiles.map((profile: any) => [profile.userId, profile]),
+      );
+      const rankBoundsConfigured = Boolean(
+        team.category.rankMin || team.category.rankMax,
+      );
+      const missingProfile = team.members.find(
+        (member: any) => !profilesByUser.has(member.userId),
+      );
+      if (missingProfile) {
+        throw new BadRequestException(
+          'Mỗi thành viên cần tạo Player Game Profile cho game của hạng mục trước khi đăng ký.',
+        );
+      }
+      if (rankBoundsConfigured) {
+        const outOfRange = team.members.find((member: any) => {
+          const profile: any = profilesByUser.get(member.userId);
+          const order = profile?.currentRank?.sortOrder;
+          return (
+            order == null ||
+            !profile.currentRank.isActive ||
+            (team.category.rankMin &&
+              order < team.category.rankMin.sortOrder) ||
+            (team.category.rankMax && order > team.category.rankMax.sortOrder)
+          );
+        });
+        if (outOfRange) {
+          throw new BadRequestException(
+            'Rank hiện tại của mọi thành viên phải nằm trong khoảng rank của hạng mục.',
+          );
+        }
       }
 
       // Khóa dòng Category để serialize kiểm tra quota và đồng bộ luồng đăng ký

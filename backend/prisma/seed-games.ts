@@ -8,6 +8,7 @@ type GameSeed = {
   name: string;
   description: string;
   participationType: 'TEAM' | 'SOLO';
+  releaseDate: Date;
   ranks: RankSeed[];
 };
 
@@ -19,6 +20,24 @@ const slugify = (value: string) =>
     .replace(/đ/g, 'd')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+
+const gameAgeInYears = (releaseDate: Date) => {
+  const releaseDay = Date.UTC(
+    releaseDate.getUTCFullYear(),
+    releaseDate.getUTCMonth(),
+    releaseDate.getUTCDate(),
+  );
+  const now = new Date();
+  const currentDay = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
+  return Math.max(
+    0,
+    (currentDay - releaseDay) / (365.2425 * 24 * 60 * 60 * 1000),
+  );
+};
 
 const divisions = (tier: string, values: string[]) =>
   values.map((division) => ({
@@ -51,6 +70,7 @@ const games: GameSeed[] = [
     name: 'League of Legends',
     description: 'Trò chơi MOBA thi đấu theo đội.',
     participationType: 'TEAM',
+    releaseDate: new Date('2009-10-27T00:00:00.000Z'),
     ranks: rankedTiers(
       [
         'Iron',
@@ -73,6 +93,7 @@ const games: GameSeed[] = [
     name: 'Liên Quân Mobile',
     description: 'Trò chơi MOBA di động thi đấu theo đội.',
     participationType: 'TEAM',
+    releaseDate: new Date('2016-11-21T00:00:00.000Z'),
     ranks: [
       ...divisions('Đồng', ['3', '2', '1']),
       ...divisions('Bạc', ['3', '2', '1']),
@@ -91,6 +112,7 @@ const games: GameSeed[] = [
     name: 'VALORANT',
     description: 'Trò chơi bắn súng chiến thuật thi đấu theo đội.',
     participationType: 'TEAM',
+    releaseDate: new Date('2020-06-02T00:00:00.000Z'),
     ranks: rankedTiers(
       [
         'Iron',
@@ -112,6 +134,7 @@ const games: GameSeed[] = [
     name: 'Free Fire',
     description: 'Trò chơi battle royale thi đấu theo đội.',
     participationType: 'TEAM',
+    releaseDate: new Date('2017-12-04T00:00:00.000Z'),
     ranks: [
       'Bronze',
       'Silver',
@@ -132,6 +155,7 @@ const games: GameSeed[] = [
     name: 'FC Online',
     description: 'Trò chơi bóng đá trực tuyến; loại hình giải đấu SOLO.',
     participationType: 'SOLO',
+    releaseDate: new Date('2018-06-14T00:00:00.000Z'),
     ranks: [
       ...divisions('Nghiệp dư', ['3', '2', '1']),
       ...divisions('Bán chuyên', ['3', '2', '1']),
@@ -195,6 +219,17 @@ async function main() {
               update: rankData,
             });
           }
+
+          await tx.gameRatingConfig.upsert({
+            where: { gameId: game.id },
+            create: {
+              gameId: game.id,
+              experienceCapYears: gameAgeInYears(game.releaseDate),
+              matchesCap: 2000,
+              formulaVersion: 'v1',
+            },
+            update: { experienceCapYears: gameAgeInYears(game.releaseDate) },
+          });
         }
       },
       { maxWait: 10_000, timeout: 60_000 },
