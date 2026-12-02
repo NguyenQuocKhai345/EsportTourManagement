@@ -10,6 +10,7 @@
   },
   "scripts": {
     "seed": "ts-node prisma/seed.ts",
+    "seed:games": "ts-node prisma/seed-games.ts",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

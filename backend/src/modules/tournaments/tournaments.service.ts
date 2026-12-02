@@ -70,7 +70,19 @@ export class TournamentsService {
       where: { id },
       include: {
         categories: {
-          include: { eligibilityRules: { orderBy: { sortOrder: 'asc' } } },
+          include: {
+            eligibilityRules: { orderBy: { sortOrder: 'asc' } },
+            game: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                participationType: true,
+              },
+            },
+            rankMin: true,
+            rankMax: true,
+          },
         },
       },
     });

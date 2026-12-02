@@ -14,9 +14,28 @@ export class GamesService {
   async list(includeInactive = false) {
     return this.prisma.client.game.findMany({
       where: includeInactive ? undefined : { isActive: true },
-      ...(!includeInactive
-        ? { select: { id: true, name: true, slug: true, description: true } }
-        : {}),
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        participationType: true,
+        isActive: includeInactive,
+        ranks: {
+          where: includeInactive ? undefined : { isActive: true },
+          orderBy: { sortOrder: 'asc' },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            tier: true,
+            division: true,
+            sortOrder: true,
+            rankScore: true,
+            ...(includeInactive ? { isActive: true } : {}),
+          },
+        },
+      },
       orderBy: { name: 'asc' },
     });
   }
@@ -24,6 +43,12 @@ export class GamesService {
   async getById(id: number, includeInactive = false) {
     const game = await this.prisma.client.game.findFirst({
       where: { id, ...(includeInactive ? {} : { isActive: true }) },
+      include: {
+        ranks: {
+          where: includeInactive ? undefined : { isActive: true },
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
     });
     if (!game) {
       throw new NotFoundException('Không tìm thấy trò chơi.');
@@ -43,7 +68,9 @@ export class GamesService {
           name,
           slug,
           description: input.description,
+          participationType: input.participationType,
         },
+        include: { ranks: { orderBy: { sortOrder: 'asc' } } },
       });
     } catch (error: any) {
       this.handlePrismaError(error);
@@ -51,7 +78,7 @@ export class GamesService {
   }
 
   async update(id: number, input: UpdateGameDto) {
-    await this.getById(id, true);
+    const existing = await this.getById(id, true);
 
     if (input.name !== undefined) {
       this.validateRequiredText(input.name.trim(), 'Tên trò chơi');
@@ -71,6 +98,20 @@ export class GamesService {
       }
     }
 
+    if (
+      input.participationType !== undefined &&
+      input.participationType !== existing.participationType
+    ) {
+      const categoryCount = await this.prisma.client.category.count({
+        where: { gameId: id },
+      });
+      if (categoryCount > 0) {
+        throw new ConflictException(
+          'Không thể đổi loại hình chính của trò chơi đang được hạng mục tham chiếu.',
+        );
+      }
+    }
+
     try {
       return await this.prisma.client.game.update({
         where: { id },
@@ -80,8 +121,12 @@ export class GamesService {
           ...(input.description !== undefined
             ? { description: input.description }
             : {}),
+          ...(input.participationType !== undefined
+            ? { participationType: input.participationType }
+            : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
         },
+        include: { ranks: { orderBy: { sortOrder: 'asc' } } },
       });
     } catch (error: any) {
       this.handlePrismaError(error);

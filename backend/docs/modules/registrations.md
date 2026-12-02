@@ -12,8 +12,8 @@ Base path: `/api/v1`
 |---|---|---|---|
 | POST | `/teams/:teamId/registration` | Captain (PLAYER/BTC/ADMIN) | Nộp hồ sơ đăng ký tham gia hạng mục (`BE010`). |
 | POST | `/teams/:teamId/registration/withdraw` | Captain | Rút hồ sơ đăng ký khi còn đang chờ xét duyệt. |
-| GET | `/tournaments/:tournamentId/registrations` | BTC (owner) / Admin | Danh sách hồ sơ đăng ký giải đấu (lọc `categoryId`, `status`, `search`, phân trang) (`BE011`). |
-| GET | `/registrations/:id` | BTC (owner) / Admin / Captain | Xem chi tiết hồ sơ đăng ký và danh sách thành viên đội. |
+| GET | `/tournaments/:tournamentId/registrations` | BTC (owner) / Admin | Danh sách hồ sơ đăng ký giải đấu (lọc `categoryId`, `status`, `search`, phân trang), kèm game/type và rank bounds của Category (`BE011`). |
+| GET | `/registrations/:id` | BTC (owner) / Admin / Captain | Xem chi tiết hồ sơ, Category game/type/rank bounds và danh sách thành viên đội. |
 | POST | `/registrations/:id/approve` | BTC (owner) / Admin | Phê duyệt hồ sơ với kiểm soát quota `maxTeams` bằng row locking (`BE011`). |
 | POST | `/registrations/:id/reject` | BTC (owner) / Admin | Từ chối hồ sơ đăng ký kèm lý do. |
 
@@ -38,6 +38,7 @@ Base path: `/api/v1`
    - Giải đấu (`Tournament`) bắt buộc phải ở trạng thái `REGISTRATION_OPEN`.
    - Số lượng thành viên hoạt động (`leftAt = null`) của đội phải thỏa mãn: $\text{minPlayers} \le \text{roster} \le \text{maxPlayers}$ của `Category`.
    - Chỉ có Captain mới được nộp đơn hoặc rút đơn.
+   - `rankMin`/`rankMax` hiện chỉ là giới hạn được Category lưu và validate; registration chưa đối chiếu rank thành viên do Player Game Profile chưa được nối vào luồng này.
 2. **Kiểm soát hạn ngạch (Quota Locking)**:
    - Khi BTC thực hiện duyệt (`approve`), hệ thống bắt đầu một Database Transaction và khóa bản ghi Category bằng cú pháp `SELECT "id" FROM "categories" WHERE "id" = ... FOR UPDATE`.
    - Kiểm tra số lượng đội đã được chấp nhận (`TeamStatus.ACCEPTED`): nếu đã đạt hoặc vượt `category.maxTeams`, hệ thống sẽ ném ngoại lệ `ConflictException` để ngăn chặn race condition khi nhiều admin duyệt cùng lúc.

@@ -264,18 +264,43 @@ model Tournament {
 }
 
 model Game {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique @db.VarChar(100)
-  slug        String   @unique @db.VarChar(120)
-  description String?  @db.Text
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                Int               @id @default(autoincrement())
+  name              String            @unique @db.VarChar(100)
+  slug              String            @unique @db.VarChar(120)
+  description       String?           @db.Text
+  participationType ParticipationType @default(TEAM)
+  isActive          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   categories    Category[]
   playerRatings PlayerRating[]
+  ranks         GameRank[]
 
   @@map("games")
+}
+
+model GameRank {
+  id        Int      @id @default(autoincrement())
+  gameId    Int
+  code      String   @db.VarChar(60)
+  name      String   @db.VarChar(100)
+  tier      String   @db.VarChar(60)
+  division  String?  @db.VarChar(20)
+  sortOrder Int
+  rankScore Int
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  game             Game       @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  minForCategories Category[] @relation("CategoryRankMin")
+  maxForCategories Category[] @relation("CategoryRankMax")
+
+  @@unique([gameId, code])
+  @@index([gameId, sortOrder])
+  @@index([gameId, rankScore])
+  @@map("game_ranks")
 }
 
 model Category {
@@ -285,6 +310,8 @@ model Category {
   name              String            @db.VarChar(150)
   description       String?           @db.Text
   participationType ParticipationType
+  rankMinId         Int?
+  rankMaxId         Int?
   minPlayers        Int               @default(1)
   maxPlayers        Int               @default(1)
   maxTeams          Int?
@@ -294,6 +321,8 @@ model Category {
 
   tournament       Tournament                @relation(fields: [tournamentId], references: [id], onDelete: Restrict)
   game             Game                      @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  rankMin          GameRank?                 @relation("CategoryRankMin", fields: [rankMinId], references: [id], onDelete: Restrict)
+  rankMax          GameRank?                 @relation("CategoryRankMax", fields: [rankMaxId], references: [id], onDelete: Restrict)
   eligibilityRules CategoryEligibilityRule[]
   teams            Team[]
   ruleDocuments    RuleDocument[]
@@ -301,6 +330,8 @@ model Category {
 
   @@unique([tournamentId, name])
   @@index([gameId])
+  @@index([rankMinId])
+  @@index([rankMaxId])
   @@map("categories")
 }
 

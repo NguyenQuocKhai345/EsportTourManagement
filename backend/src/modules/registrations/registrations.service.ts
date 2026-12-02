@@ -52,7 +52,9 @@ export class RegistrationsService {
       }
 
       if (team.status === TeamStatus.DISBANDED) {
-        throw new BadRequestException('Đội đã giải tán, không thể đăng ký thi đấu.');
+        throw new BadRequestException(
+          'Đội đã giải tán, không thể đăng ký thi đấu.',
+        );
       }
 
       if (
@@ -233,6 +235,23 @@ export class RegistrationsService {
               logoUrl: true,
               status: true,
               categoryId: true,
+              category: {
+                select: {
+                  id: true,
+                  name: true,
+                  participationType: true,
+                  game: {
+                    select: {
+                      id: true,
+                      name: true,
+                      slug: true,
+                      participationType: true,
+                    },
+                  },
+                  rankMin: true,
+                  rankMax: true,
+                },
+              },
               captain: { select: { id: true, name: true, phone: true } },
               _count: {
                 select: {
@@ -260,12 +279,28 @@ export class RegistrationsService {
             category: {
               include: {
                 tournament: {
-                  select: { id: true, name: true, organizerId: true, status: true },
+                  select: {
+                    id: true,
+                    name: true,
+                    organizerId: true,
+                    status: true,
+                  },
                 },
-                game: { select: { id: true, name: true } },
+                game: {
+                  select: {
+                    id: true,
+                    name: true,
+                    slug: true,
+                    participationType: true,
+                  },
+                },
+                rankMin: true,
+                rankMax: true,
               },
             },
-            captain: { select: { id: true, name: true, phone: true, email: true } },
+            captain: {
+              select: { id: true, name: true, phone: true, email: true },
+            },
             members: {
               where: { leftAt: null },
               include: {
@@ -427,7 +462,8 @@ export class RegistrationsService {
           status: RegistrationStatus.REJECTED,
           reviewedById: actorId,
           reviewedAt: new Date(),
-          reviewNote: dto.reviewNote ?? 'Hồ sơ không đáp ứng tiêu chuẩn của giải đấu.',
+          reviewNote:
+            dto.reviewNote ?? 'Hồ sơ không đáp ứng tiêu chuẩn của giải đấu.',
         },
       });
 

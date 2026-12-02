@@ -15,7 +15,7 @@ Prefix version API là `/api/v1`. `@Public()` đánh dấu route bỏ authentica
 | Nhóm | Bảng/model | Vai trò và liên hệ chính |
 |---|---|---|
 | Identity | `User`, `RefreshToken` | Hồ sơ, role/status; refresh session theo user/device, lưu token hash và revoke metadata. |
-| Competition setup | `Tournament`, `Game`, `Category`, `CategoryEligibilityRule`, `RuleDocument`, `RuleChunk`, `TournamentReferee` | Giải do organizer sở hữu; category gắn một game và tournament; category chứa luật/điều kiện; thể lệ chung/riêng có chunks; danh sách referee cấp giải. |
+| Competition setup | `Tournament`, `Game`, `GameRank`, `Category`, `CategoryEligibilityRule`, `RuleDocument`, `RuleChunk`, `TournamentReferee` | Giải do organizer sở hữu; game catalog có loại hình chính và rank catalog có thứ tự/điểm chuẩn hóa; category gắn game và tournament, chứa luật/điều kiện; thể lệ chung/riêng có chunks; danh sách referee cấp giải. |
 | Team | `Team`, `TeamMember`, `TeamJoinRequest`, `AICandidateRankingRun`, `AICandidateRankingItem` | Team thuộc category, captain; membership hiện tại/soft removal; join request kiêm lịch sử gia nhập; ranking run tham chiếu candidate/request. |
 | Tournament application | `Registration`, `RegistrationRosterChange`, `RegistrationAIReview` | Hồ sơ team đăng ký, roster change, AI review. API registration chưa có module hiện tại. |
 | Competition execution | `Stage`, `StageGroup`, `StageStanding`, `Match`, `MatchGame`, `MatchAdvancement`, `MatchReschedule`, `MatchReferee`, `MatchResultSubmission`, `MatchResultConfirmation` | Stage/bracket/match, slot, game con, advancement, lịch, trọng tài theo match, result submission/confirmation. Schema hiện có; API module chưa triển khai. |

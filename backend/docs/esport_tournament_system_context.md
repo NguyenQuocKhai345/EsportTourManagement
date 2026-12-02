@@ -81,8 +81,16 @@ bị giới hạn ở một game.
 
 ### Game
 
-`GAMES` lưu danh mục trò chơi Esport được hỗ trợ, ví dụ Liên Minh Huyền
-Thoại, Liên Quân Mobile.
+`GAMES` lưu danh mục trò chơi Esport được hỗ trợ, loại hình chính
+(`TEAM`/`SOLO`) và trạng thái. Catalog khởi tạo gồm League of Legends
+(`TEAM`), Liên Quân Mobile (`TEAM`), VALORANT (`TEAM`), Free Fire
+(`TEAM`) và FC Online (`SOLO`). `GAME_RANKS` lưu các bậc rank theo game,
+thứ tự và `rankScore` chuẩn hóa nội bộ ETM từ 0 đến 100. `rankScore` dùng
+cho công thức Game Rating, không phải điểm hiển thị chính thức của game.
+Category lưu loại hình riêng, `rankMinId`/`rankMaxId` trỏ tới rank của
+Game và eligibility rule dạng mô tả. API kiểm tra khoảng rank thuộc đúng
+game, đang active và min không vượt max. Điều kiện rank chưa được áp dụng
+trong luồng đăng ký vì Player Game Profile chưa được nối vào registration.
 
 ### Category
 

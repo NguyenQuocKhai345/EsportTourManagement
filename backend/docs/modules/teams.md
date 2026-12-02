@@ -2,7 +2,7 @@
 
 ## Phạm vi và code
 
-Module `src/modules/teams` quản lý Team trong đúng một Category, thông tin chung, roster, Captain, join requests và membership history. Team detail/list chỉ expose user id/name cho roster; không trả email/phone/password.
+Module `src/modules/teams` quản lý Team trong đúng một Category, thông tin chung, roster, Captain, join requests và membership history. Team detail/list chỉ expose user id/name cho roster; không trả email/phone/password. Category trong response kèm game type và rank bounds đã cấu hình.
 
 ## API hiện có
 

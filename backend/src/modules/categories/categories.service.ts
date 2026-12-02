@@ -16,6 +16,13 @@ import {
   UpdateCategoryDto,
 } from './dto/category.dto';
 
+const categoryRelations = {
+  eligibilityRules: { orderBy: { sortOrder: 'asc' as const } },
+  game: true,
+  rankMin: true,
+  rankMax: true,
+} as const;
+
 @Injectable()
 export class CategoriesService {
   constructor(
@@ -44,6 +51,18 @@ export class CategoriesService {
         orderBy: { id: 'asc' },
         skip: (page - 1) * limit,
         take: limit,
+        include: {
+          game: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              participationType: true,
+            },
+          },
+          rankMin: true,
+          rankMax: true,
+        },
       }),
       this.prisma.client.category.count({ where }),
     ]);
@@ -54,10 +73,7 @@ export class CategoriesService {
     await this.tournaments.getById(tournamentId, actorId);
     const category = await this.prisma.client.category.findFirst({
       where: { id: categoryId, tournamentId },
-      include: {
-        eligibilityRules: { orderBy: { sortOrder: 'asc' } },
-        game: true,
-      },
+      include: categoryRelations,
     });
     if (!category)
       throw new NotFoundException(
@@ -77,7 +93,16 @@ export class CategoriesService {
       input.minTeamSize,
       input.maxTeamSize,
     );
-    await this.assertGameExists(input.gameId);
+    const game = await this.assertGameExists(input.gameId);
+    this.assertGameParticipationType(
+      input.participationType,
+      game.participationType,
+    );
+    await this.validateRankBounds(
+      input.gameId,
+      input.rankMinId ?? null,
+      input.rankMaxId ?? null,
+    );
     try {
       const created = await this.prisma.client.$transaction(async (tx: any) => {
         const category = await tx.category.create({
@@ -91,7 +116,7 @@ export class CategoriesService {
           );
         return tx.category.findUnique({
           where: { id: category.id },
-          include: { eligibilityRules: { orderBy: { sortOrder: 'asc' } } },
+          include: categoryRelations,
         });
       });
       await this.tournaments.recordAudit(
@@ -119,15 +144,35 @@ export class CategoriesService {
     const minTeamSize = input.minTeamSize ?? existing.minPlayers;
     const maxTeamSize = input.maxTeamSize ?? existing.maxPlayers;
     this.validateSize(participationType, minTeamSize, maxTeamSize);
-    if (input.gameId !== undefined) await this.assertGameExists(input.gameId);
-
+    const gameId = input.gameId ?? existing.gameId;
+    const game = await this.assertGameExists(gameId);
+    if (
+      input.gameId !== undefined ||
+      input.participationType !== undefined ||
+      input.rankMinId !== undefined ||
+      input.rankMaxId !== undefined
+    ) {
+      this.assertGameParticipationType(
+        participationType,
+        game.participationType,
+      );
+    }
+    const rankMinId =
+      input.rankMinId !== undefined ? input.rankMinId : existing.rankMinId;
+    const rankMaxId =
+      input.rankMaxId !== undefined ? input.rankMaxId : existing.rankMaxId;
     const affectsRegistration =
       input.gameId !== undefined ||
       input.participationType !== undefined ||
       input.minTeamSize !== undefined ||
       input.maxTeamSize !== undefined ||
       input.maxTeams !== undefined;
-    if (affectsRegistration)
+    const rankBoundsChanged =
+      input.rankMinId !== undefined || input.rankMaxId !== undefined;
+    if (rankBoundsChanged || input.gameId !== undefined) {
+      await this.validateRankBounds(gameId, rankMinId, rankMaxId);
+    }
+    if (affectsRegistration || rankBoundsChanged)
       await this.assertNoRegistrationDependencies(categoryId);
 
     try {
@@ -152,6 +197,12 @@ export class CategoriesService {
             ...(input.maxTeams !== undefined
               ? { maxTeams: input.maxTeams }
               : {}),
+            ...(input.rankMinId !== undefined
+              ? { rankMinId: input.rankMinId }
+              : {}),
+            ...(input.rankMaxId !== undefined
+              ? { rankMaxId: input.rankMaxId }
+              : {}),
           },
         });
         if (input.eligibilityRules !== undefined) {
@@ -163,7 +214,7 @@ export class CategoriesService {
         }
         return tx.category.findUnique({
           where: { id: categoryId },
-          include: { eligibilityRules: { orderBy: { sortOrder: 'asc' } } },
+          include: categoryRelations,
         });
       });
       await this.tournaments.recordAudit(
@@ -233,6 +284,8 @@ export class CategoriesService {
       minPlayers: input.minTeamSize,
       maxPlayers: input.maxTeamSize,
       maxTeams: input.maxTeams,
+      rankMinId: input.rankMinId ?? null,
+      rankMaxId: input.rankMaxId ?? null,
     };
   }
 
@@ -305,13 +358,54 @@ export class CategoriesService {
   private async assertGameExists(gameId: number) {
     const game = await this.prisma.client.game.findUnique({
       where: { id: gameId },
-      select: { id: true, isActive: true },
+      select: { id: true, isActive: true, participationType: true },
     });
     if (!game) throw new NotFoundException('Không tìm thấy trò chơi.');
     if (!game.isActive) {
       throw new ConflictException(
         'Không thể gắn trò chơi đang ngừng hoạt động vào hạng mục.',
       );
+    }
+    return game;
+  }
+
+  private assertGameParticipationType(
+    categoryType: ParticipationType,
+    gameType: ParticipationType,
+  ) {
+    if (categoryType !== gameType) {
+      throw new BadRequestException(
+        `Loại hình hạng mục phải là ${gameType}, theo cấu hình trò chơi.`,
+      );
+    }
+  }
+
+  private async validateRankBounds(
+    gameId: number,
+    rankMinId: number | null,
+    rankMaxId: number | null,
+  ) {
+    if ((rankMinId === null) !== (rankMaxId === null)) {
+      throw new BadRequestException(
+        'Phải chọn đồng thời rankMin và rankMax, hoặc để trống cả hai.',
+      );
+    }
+    if (rankMinId === null || rankMaxId === null) return;
+
+    const ids = [...new Set([rankMinId, rankMaxId])];
+    const ranks = await this.prisma.client.gameRank.findMany({
+      where: { id: { in: ids }, gameId, isActive: true },
+      select: { id: true, sortOrder: true },
+    });
+    if (ranks.length !== ids.length) {
+      throw new BadRequestException(
+        'Rank giới hạn phải tồn tại, đang hoạt động và thuộc trò chơi của hạng mục.',
+      );
+    }
+    const minRank = ranks.find((rank) => rank.id === rankMinId)!;
+    const maxRank = ranks.find((rank) => rank.id === rankMaxId)!;
+    if (minRank.sortOrder > maxRank.sortOrder) {
+      throw new BadRequestException('rankMin không được cao hơn rankMax.');
     }
   }
 

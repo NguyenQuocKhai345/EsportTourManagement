@@ -12,7 +12,7 @@ Base path `/api/v1/tournaments`:
 |---|---|---|---|
 | POST | `/` | BTC | Tạo giải, organizer lấy từ authenticated identity. |
 | GET | `/` | Public | Search/filter/paginate; DRAFT chỉ hiện với organizer tương ứng. |
-| GET | `/:id` | Public | Chi tiết và categories; DRAFT chỉ organizer thấy. |
+| GET | `/:id` | Public | Chi tiết và categories; DRAFT chỉ organizer thấy. Category payload có Game/type và rank bounds đã chọn. |
 | PATCH | `/:id` | BTC + owner check | Sửa trường cho phép và trạng thái theo service. |
 | DELETE | `/:id` | BTC + owner check | Xóa theo trạng thái/quan hệ cho phép. |
 

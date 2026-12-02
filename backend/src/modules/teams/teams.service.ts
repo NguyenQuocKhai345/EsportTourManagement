@@ -32,7 +32,11 @@ const teamDetails = {
       name: true,
       participationType: true,
       tournament: { select: { id: true, name: true, status: true } },
-      game: { select: { id: true, name: true } },
+      game: {
+        select: { id: true, name: true, slug: true, participationType: true },
+      },
+      rankMin: true,
+      rankMax: true,
     },
   },
   captain: { select: { id: true, name: true } },
