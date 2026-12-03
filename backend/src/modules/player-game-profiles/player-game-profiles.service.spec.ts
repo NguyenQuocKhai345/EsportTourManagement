@@ -63,6 +63,18 @@ describe('PlayerGameProfilesService', () => {
     });
   });
 
+  it.each([
+    ['current rank', { gameId: 3, yearsPlaying: 5, matchesPlayed: 100, winRate: 50 }],
+    ['years played', { gameId: 3, currentRankId: 12, matchesPlayed: 100, winRate: 50 }],
+    ['matches played', { gameId: 3, currentRankId: 12, yearsPlaying: 5, winRate: 50 }],
+    ['win rate', { gameId: 3, currentRankId: 12, yearsPlaying: 5, matchesPlayed: 100 }],
+  ])('requires %s before calculating a rating', async (_field, payload) => {
+    await expect(service.create(8, payload as any)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(prisma.client.$transaction).not.toHaveBeenCalled();
+  });
+
   it('calculates game age from release date and rejects experience beyond it', async () => {
     expect(
       getGameAgeInYears(
@@ -77,7 +89,13 @@ describe('PlayerGameProfilesService', () => {
       ratingConfig: { experienceCapYears: 10, matchesCap: 2000 },
     });
     await expect(
-      service.create(8, { gameId: 3, yearsPlaying: 1 }),
+      service.create(8, {
+        gameId: 3,
+        currentRankId: 12,
+        yearsPlaying: 1,
+        matchesPlayed: 100,
+        winRate: 50,
+      }),
     ).rejects.toThrow(BadRequestException);
     expect(prisma.client.$transaction).not.toHaveBeenCalled();
   });

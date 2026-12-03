@@ -1,0 +1,69 @@
+import {
+  BadGatewayException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { AiServiceClient } from './ai-service.client';
+
+describe('AiServiceClient', () => {
+  const token = 'test-internal-ai-token-with-32-characters';
+  const configValues: Record<string, string> = {
+    AI_SERVICE_URL: 'http://127.0.0.1:8000/internal/ai/v1',
+    AI_INTERNAL_TOKEN: token,
+    AI_SERVICE_TIMEOUT_MS: '1000',
+    AI_DIAGNOSTICS_ENABLED: 'true',
+    NODE_ENV: 'development',
+  };
+
+  beforeEach(() => jest.restoreAllMocks());
+
+  it('calls the separate AI service with the internal token and unwraps its envelope', async () => {
+    const echoData = {
+      requestId: 'req-1',
+      echoedMessage: 'hello',
+      execution: { service: 'gametour-ai-service', mode: 'diagnostic-only', providerCalled: false, steps: [] },
+    };
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ success: true, statusCode: 200, data: echoData }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const client = new AiServiceClient({
+      get: (key: string, fallback?: string) => configValues[key] ?? fallback,
+    } as any);
+
+    await expect(client.diagnosticEcho({ message: 'hello' })).resolves.toEqual(echoData);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/internal/ai/v1/diagnostics/echo',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({}),
+      }),
+    );
+    const requestHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+    expect(requestHeaders.get('x-ai-service-token')).toBe(token);
+  });
+
+  it('maps unreachable AI service failures to 503', async () => {
+    jest.spyOn(global, 'fetch').mockRejectedValue(new TypeError('connection refused'));
+    const client = new AiServiceClient({
+      get: (key: string, fallback?: string) => configValues[key] ?? fallback,
+    } as any);
+
+    await expect(client.health()).rejects.toThrow(ServiceUnavailableException);
+  });
+
+  it('maps AI service error envelopes to 502', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ success: false, statusCode: 404, message: 'No task.' }),
+        { status: 404, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const client = new AiServiceClient({
+      get: (key: string, fallback?: string) => configValues[key] ?? fallback,
+    } as any);
+
+    await expect(client.health()).rejects.toThrow(BadGatewayException);
+  });
+});

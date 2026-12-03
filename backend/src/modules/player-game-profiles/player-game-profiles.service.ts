@@ -59,6 +59,7 @@ export class PlayerGameProfilesService {
   }
 
   async create(userId: number, dto: CreatePlayerGameProfileDto) {
+    this.validateRequiredRatingInputs(dto);
     const game = await this.prisma.client.game.findFirst({
       where: { id: dto.gameId, isActive: true },
       include: { ratingConfig: true },
@@ -150,6 +151,12 @@ export class PlayerGameProfilesService {
         ? existing.currentRankId ?? undefined
         : dto.currentRankId ?? undefined;
     const rank = await this.getRank(rankId, gameId);
+    this.validateRequiredRatingInputs({
+      currentRankId: rank?.id,
+      yearsPlaying: inputs.yearsPlaying,
+      matchesPlayed: inputs.matchesPlayed,
+      winRate: inputs.winRate,
+    });
     if (dto.rankPoints != null && !rank)
       throw new BadRequestException('Rank Points yêu cầu chọn rank hiện tại.');
     const game = await this.prisma.client.game.findUnique({
@@ -396,6 +403,24 @@ export class PlayerGameProfilesService {
         `Số năm chơi không được vượt tuổi đời game hiện tại (${(
           Math.floor(maxYears * 10000) / 10000
         ).toFixed(4)} năm).`,
+      );
+    }
+  }
+
+  private validateRequiredRatingInputs(input: {
+    currentRankId?: number | null;
+    yearsPlaying?: number | null;
+    matchesPlayed?: number | null;
+    winRate?: number | null;
+  }) {
+    if (
+      input.currentRankId == null ||
+      input.yearsPlaying == null ||
+      input.matchesPlayed == null ||
+      input.winRate == null
+    ) {
+      throw new BadRequestException(
+        'Cáº§n cĂ³ rank hiá»‡n táº¡i, sá»‘ nÄƒm chÆ¡i, tá»•ng sá»‘ tráº­n vĂ  tá»· lá»‡ tháº¯ng Ä‘á»ƒ tĂ­nh Game Rating.',
       );
     }
   }

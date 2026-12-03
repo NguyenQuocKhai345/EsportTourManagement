@@ -16,6 +16,7 @@ import { TeamsModule } from './modules/teams/teams.module';
 import { RulesModule } from './modules/rules/rules.module';
 import { RegistrationsModule } from './modules/registrations/registrations.module';
 import { PlayerGameProfilesModule } from './modules/player-game-profiles/player-game-profiles.module';
+import { AiClientModule } from './ai-client/ai-client.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { PlayerGameProfilesModule } from './modules/player-game-profiles/player-
     RulesModule,
     RegistrationsModule,
     PlayerGameProfilesModule,
+    AiClientModule,
   ],
   controllers: [AppController],
   providers: [

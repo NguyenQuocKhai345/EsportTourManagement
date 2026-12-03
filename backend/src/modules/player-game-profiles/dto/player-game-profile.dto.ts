@@ -15,11 +15,10 @@ export class CreatePlayerGameProfileDto {
   @Min(1)
   gameId: number;
 
-  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  currentRankId?: number | null;
+  currentRankId: number;
 
   @IsOptional()
   @Type(() => Number)
@@ -42,25 +41,22 @@ export class CreatePlayerGameProfileDto {
   @MaxLength(100)
   gameAccountId?: string;
 
-  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   @Max(100)
-  yearsPlaying?: number;
+  yearsPlaying: number;
 
-  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
-  matchesPlayed?: number;
+  matchesPlayed: number;
 
-  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   @Max(100)
-  winRate?: number;
+  winRate: number;
 }
 
 export class UpdatePlayerGameProfileDto {

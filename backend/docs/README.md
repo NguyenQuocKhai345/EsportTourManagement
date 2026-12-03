@@ -21,3 +21,7 @@ Tài liệu này là bản đồ bối cảnh cho các phiên làm việc với 
 `../agent.md` quy định quy trình bắt buộc: đọc tài liệu chung và module liên quan trước khi sửa; cập nhật tài liệu module khi có behavior, lifecycle, schema hoặc API mới; cập nhật tài liệu chung nếu thay đổi ảnh hưởng xuyên module hoặc thay đổi nguyên tắc nghiệp vụ toàn hệ thống.
 
 Tài liệu mô tả hiện trạng phải được đối chiếu với source code và `backend/prisma/schema.prisma`. Nếu có khác biệt, source code/migration hiện hành là bằng chứng về implementation; không biến nội dung roadmap thành behavior đã có.
+
+## AI Service
+
+- [Nền tảng AI Service](./ai-service/base.md): tiến trình độc lập, contract AI00x, luồng request, cấu hình local, diagnostics và lựa chọn provider.

@@ -1,0 +1,128 @@
+# Nền tảng AI Service
+
+## Mục tiêu và phạm vi hiện tại
+
+AI Service là một tiến trình NestJS riêng, chạy mặc định ở cổng `8000`. Backend chính tiếp tục chạy mặc định ở cổng `3000` và là cổng duy nhất mà frontend gọi. AI Service chỉ nhận lời gọi nội bộ từ Backend qua secret dùng chung.
+
+Phần hiện tại là nền tảng vận hành và contract mở rộng cho các tác vụ `AI00x`. Chưa có AI001, chưa có kết nối model/provider bên ngoài, chưa có RAG, chưa ghi dữ liệu AI vào database. Danh sách capabilities hiện rỗng. Provider hiện là adapter chưa cấu hình; không có nội dung nào được gửi ra API ngoài.
+
+## Sơ đồ luồng
+
+```mermaid
+flowchart LR
+  FE[Frontend] -->|HTTP API :3000| BE[Backend NestJS]
+  BE -->|HTTP nội bộ + x-ai-service-token| AIS[AI Service NestJS :8000]
+  AIS --> REG[Task Registry: AI00x handlers]
+  REG -. tương lai .-> TASK[Task handler / AI001...]
+  TASK -. tương lai .-> PROVIDER[Provider adapter: model API]
+  BE -->|sau này: lưu kết quả nghiệp vụ| DB[(PostgreSQL / Prisma)]
+  AIS -. hiện tại không truy cập .-> DB
+```
+
+Frontend không gọi trực tiếp cổng 8000. Backend xác thực người dùng, kiểm tra quyền, chuẩn bị input theo task contract, gọi AI Service, kiểm tra kết quả và quyết định lưu kết quả vào model nghiệp vụ phù hợp. AI Service xử lý tác vụ và trả kết quả; nó không sở hữu database nghiệp vụ.
+
+## Các thành phần đã tạo
+
+| Thành phần | File | Trách nhiệm |
+| --- | --- | --- |
+| Contract dùng chung | `src/ai-contracts/ai-service.contract.ts` | Cấu trúc request, task handler, capability, health và execution metadata. |
+| DTO chẩn đoán | `src/ai-contracts/ai-diagnostics.dto.ts` | Validate payload echo. |
+| Tiến trình độc lập | `src/ai-service/main.ts` | Khởi tạo Nest app riêng, prefix `/internal/ai/v1`, cổng `AI_PORT`. |
+| Module AI | `src/ai-service/ai-service.module.ts` | Đăng ký controller, registry, token guard và provider port. |
+| Registry | `src/ai-service/core/ai-task-registry.ts` | Tra cứu task theo mã; phát hiện mã trùng; hiện chưa đăng ký task nào. |
+| Provider port | `src/ai-service/core/ai-provider.port.ts` | Interface để sau này thay/chọn provider; implementation hiện báo chưa cấu hình. |
+| Internal controller | `src/ai-service/controllers/ai-internal.controller.ts` | Health, capabilities, thực thi task đã đăng ký và diagnostic echo. |
+| Internal auth | `src/ai-service/guards/ai-internal-token.guard.ts` | So sánh `x-ai-service-token` với `AI_INTERNAL_TOKEN`. |
+| Backend client | `src/ai-client/ai-service.client.ts` | Gọi service nội bộ, timeout và chuyển lỗi thành HTTP exception của Backend. |
+| API chẩn đoán admin | `src/ai-client/admin-ai-diagnostics.controller.ts` | Endpoint có đăng nhập và role ADMIN để kiểm tra kết nối. |
+
+## API và luồng thực thi hiện có
+
+### Từ Backend chính
+
+- `GET /api/v1/admin/ai/diagnostics/health`: ADMIN gọi Backend; Backend gọi `GET /internal/ai/v1/health`; trả trạng thái service, mode, số task và trạng thái diagnostics.
+- `POST /api/v1/admin/ai/diagnostics/echo` với `{ "message": "hello" }`: ADMIN gọi Backend; Backend gửi payload và internal token sang AI Service; service xác thực token rồi trả lại đúng nội dung cùng các bước đã đi qua. Đây là echo kiểm tra kết nối, **không gọi AI/provider**.
+
+Response ngoài của Backend được `TransformInterceptor` bọc theo envelope hiện có. Kết quả echo có `execution.steps` để thấy: Backend gửi request → AI Service xác thực token → echo handler tạo response → Backend nhận response.
+
+### Chỉ dành cho lời gọi nội bộ
+
+Các route dưới `/internal/ai/v1` yêu cầu header `x-ai-service-token`:
+
+- `GET /health`
+- `GET /capabilities`
+- `POST /tasks`
+- `POST /diagnostics/echo` (chỉ bật ngoài production khi `AI_DIAGNOSTICS_ENABLED=true`)
+
+`POST /tasks` chỉ chạy task đã được đăng ký. Ví dụ gửi `AI001` lúc này sẽ trả 404 vì handler chưa tồn tại. Không có fallback tự bịa kết quả.
+
+## Chạy local
+
+Hai tiến trình dùng file cấu hình riêng: Backend API đọc `backend/.env`; AI Service độc lập đọc `backend/.env.ai`. Tạo một secret ngẫu nhiên dài ít nhất 32 ký tự và đặt **cùng giá trị** cho `AI_INTERNAL_TOKEN` trong cả hai file. `.env.ai` đã được gitignore; file mẫu `.env.ai.example` chỉ chứa placeholder. Không gửi secret hoặc provider key vào frontend, git, tài liệu chia sẻ hay chat.
+
+```env
+# backend/.env — Backend API
+AI_SERVICE_URL=http://127.0.0.1:8000/internal/ai/v1
+AI_INTERNAL_TOKEN=<cung-secret-ben-duoi>
+AI_SERVICE_TIMEOUT_MS=10000
+AI_DIAGNOSTICS_ENABLED=true
+
+# backend/.env.ai — AI Service riêng
+AI_PORT=8000
+AI_HOST=127.0.0.1
+AI_INTERNAL_TOKEN=<cung-secret-ben-tren>
+AI_DIAGNOSTICS_ENABLED=true
+```
+
+Mở hai terminal tại thư mục `backend`:
+
+```bash
+npm run start:dev
+```
+
+```bash
+npm run start:ai:dev
+```
+
+Đăng nhập tài khoản ADMIN trên frontend hoặc lấy access token theo luồng đăng nhập hiện tại, sau đó gọi `GET /api/v1/admin/ai/diagnostics/health` hoặc `POST /api/v1/admin/ai/diagnostics/echo`. Không cần API key model cho bước này. Trong production, đặt `AI_DIAGNOSTICS_ENABLED=false`; diagnostics luôn bị tắt khi `NODE_ENV=production`. Chỉ bind `AI_HOST` ra mạng cần thiết và không public port 8000 ra Internet.
+
+## Cấu hình và lỗi
+
+| Biến | Ý nghĩa | Mặc định |
+| --- | --- | --- |
+| Biến | File đọc | Ý nghĩa / lấy giá trị ở đâu | Mặc định hoặc ví dụ |
+| --- | --- | --- | --- |
+| `AI_PORT` | `.env.ai` | Port AI Service lắng nghe; chọn port chưa bị tiến trình khác dùng. | `8000` |
+| `AI_HOST` | `.env.ai` | Địa chỉ network interface để bind. Dùng loopback khi chạy local; môi trường container/private network có thể cần `0.0.0.0`. | `127.0.0.1` local |
+| `AI_SERVICE_URL` | `.env` | URL gốc mà Backend gọi; ghép với route `/health` hoặc `/diagnostics/echo`. Đặt theo địa chỉ mà Backend nhìn thấy được. | `http://127.0.0.1:8000/internal/ai/v1` |
+| `AI_INTERNAL_TOKEN` | Cả hai file | Secret tự tạo để Backend chứng minh lời gọi nội bộ; không lấy từ provider. Tạo chuỗi ngẫu nhiên tối thiểu 32 ký tự rồi sao chép giống nhau vào hai file. | Bắt buộc |
+| `AI_SERVICE_TIMEOUT_MS` | `.env` | Thời gian Backend chờ AI Service trả lời, tính bằng millisecond. Có thể tăng khi task tương lai xử lý lâu hơn. | `10000` |
+| `AI_DIAGNOSTICS_ENABLED` | Cả hai file | Bật echo diagnostic. Phải là `true` ở cả hai phía; không bật khi production. | `true` local, `false` production |
+
+Các biến AI còn lại không cần API key: base hiện chưa tích hợp nhà cung cấp LLM. Khi chọn provider sau này, API key và model ID sẽ do dashboard/tài liệu chính thức của provider cấp; khi đó mới bổ sung biến tương ứng vào `.env.ai` và `.env.ai.example` (placeholder, không chứa key thật).
+
+Backend trả 503 nếu service chưa cấu hình/không kết nối được, 504 nếu timeout, 502 nếu service trả envelope không hợp lệ. Token không hợp lệ bị từ chối ở AI Service. Cần giữ token giống nhau ở hai tiến trình.
+
+## Hướng mở rộng thành AI00x
+
+Khi bắt đầu một task, định nghĩa input/output có version rõ ràng; thêm handler vào registry; cập nhật capabilities; và thêm API domain ở Backend để kiểm tra quyền/ownership, lấy dữ liệu nghiệp vụ cần thiết, gọi client với request ID, validate kết quả và lưu kết quả nếu nghiệp vụ cần. Chỉ task handler gọi qua `AiProvider`; provider adapter chứa cấu hình model, timeout, retry/limit và chuẩn hóa lỗi. Không để task handler tự truy cập Prisma.
+
+Ví dụ luồng tương lai cho AI001 đánh giá ứng viên: Captain → Backend xác thực quyền xem team và lấy roster/profile/rating → Backend gửi task contract AI001 → AI Service registry chọn AI001 handler → handler dựng input có cấu trúc và gọi provider → handler kiểm tra output schema → trả đánh giá có giải thích/confidence → Backend kiểm tra lại quan hệ team/tournament và lưu run/items vào bảng AI candidate ranking hiện có → Backend trả response cho Captain. AI Service chỉ giữ xử lý inference; Backend giữ quyền truy cập và persistence. Chi tiết này là kiến trúc tương lai, chưa được hiện thực.
+
+## API provider: lựa chọn và thông tin cần cung cấp
+
+Hiện chưa chọn hoặc tích hợp provider. Một adapter ban đầu là đủ; thiết kế port cho phép thay provider hoặc cấu hình fallback sau này. Một số lựa chọn có mức bắt đầu thấp/free tier, nhưng quota và model có thể đổi:
+
+- **Groq**: có tài liệu tương thích OpenAI API; model và giới hạn phụ thuộc tài khoản/model. [OpenAI compatibility](https://console.groq.com/docs/openai), [rate limits](https://console.groq.com/docs/rate-limits).
+- **OpenRouter**: có model biến thể `:free`, endpoint tương thích OpenAI; trang hiện mô tả giới hạn free theo request/phút và request/ngày, có thể đổi theo model/tài khoản. [Free models](https://openrouter.ai/collections/free-models).
+- **Google Gemini API**: có free tier nhưng giới hạn model/quota; điều khoản free tier cho phép nội dung được dùng để cải thiện sản phẩm, nên không gửi dữ liệu nhận diện cá nhân hoặc dữ liệu nhạy cảm khi chưa có quyết định privacy/consent. [Pricing and free-tier terms](https://ai.google.dev/gemini-api/docs/pricing).
+
+Trước khi thêm provider adapter, cần bạn quyết định/cung cấp:
+
+1. Provider ưu tiên (Groq, OpenRouter, Gemini hoặc provider khác) và có cho phép dự phòng provider thứ hai không.
+2. Model ID cụ thể và chấp nhận giới hạn tốc độ/chất lượng ở free tier.
+3. API key tạo trong dashboard provider. Không dán key vào hội thoại; chỉ đặt trong secret manager hoặc `backend/.env` local, và chỉ cung cấp tên biến môi trường cần dùng.
+4. Chính sách chi phí: chỉ free tier, hay cho phép fallback trả phí khi hết quota (mặc định kiến trúc nên fail rõ ràng, không tự phát sinh phí).
+5. Dữ liệu được phép gửi provider: profile/rating có định danh, hay phải loại tên, email, game account ID và các trường nhận diện trước khi gửi.
+
+Không cần cung cấp API key để chạy base hiện tại. Bước nền chỉ cần tự tạo `AI_INTERNAL_TOKEN` local. Trong môi trường này, hai file local `.env` và `.env.ai` được cập nhật với cùng một token ngẫu nhiên; token không được đưa vào git hoặc ghi ra tài liệu.

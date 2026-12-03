@@ -1,0 +1,108 @@
+import {
+  Body,
+  BadRequestException,
+  Controller,
+  Get,
+  NotFoundException,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
+import { AiDiagnosticsEcho, AiServiceHealth, AiTaskResult } from '../../ai-contracts/ai-service.contract';
+import { AiDiagnosticsEchoDto } from '../../ai-contracts/ai-diagnostics.dto';
+import { AiTaskRegistry } from '../core/ai-task-registry';
+import { AiInternalTokenGuard } from '../guards/ai-internal-token.guard';
+import { AiTaskRequestDto } from '../dto/ai-task-request.dto';
+
+@Controller()
+@UseGuards(AiInternalTokenGuard)
+export class AiInternalController {
+  constructor(
+    private readonly tasks: AiTaskRegistry,
+    private readonly config: ConfigService,
+  ) {}
+
+  @Get('health')
+  health(): AiServiceHealth {
+    return {
+      service: 'gametour-ai-service',
+      status: 'ok',
+      mode: 'base-only',
+      taskCount: this.tasks.list().length,
+      diagnosticsEnabled: this.diagnosticsEnabled(),
+    };
+  }
+
+  @Get('capabilities')
+  capabilities() {
+    return {
+      service: 'gametour-ai-service',
+      capabilities: this.tasks.list(),
+    };
+  }
+
+  @Post('tasks')
+  async executeTask(@Body() dto: AiTaskRequestDto): Promise<AiTaskResult> {
+    const handler = this.tasks.get(dto.taskCode);
+    if (handler.contractVersion !== dto.contractVersion) {
+      throw new BadRequestException(
+        `Contract version mismatch for ${dto.taskCode}: expected ${handler.contractVersion}.`,
+      );
+    }
+
+    const startedAt = Date.now();
+    const result = await handler.execute(dto.input, {
+      requestId: dto.requestId,
+      taskCode: dto.taskCode,
+      contractVersion: dto.contractVersion,
+    });
+    return {
+      requestId: dto.requestId,
+      taskCode: dto.taskCode,
+      contractVersion: handler.contractVersion,
+      status: 'COMPLETED',
+      result,
+      execution: {
+        service: 'gametour-ai-service',
+        handler: handler.constructor.name,
+        provider: null,
+        model: null,
+        durationMs: Date.now() - startedAt,
+      },
+    };
+  }
+
+  @Post('diagnostics/echo')
+  diagnosticsEcho(@Body() dto: AiDiagnosticsEchoDto): AiDiagnosticsEcho {
+    this.assertDiagnosticsEnabled();
+    return {
+      requestId: randomUUID(),
+      echoedMessage: dto.message,
+      execution: {
+        service: 'gametour-ai-service',
+        mode: 'diagnostic-only',
+        providerCalled: false,
+        steps: [
+          'backend_sent_internal_request',
+          'ai_service_verified_internal_token',
+          'diagnostic_echo_handler_returned_response',
+          'backend_received_response',
+        ],
+      },
+    };
+  }
+
+  private diagnosticsEnabled() {
+    return (
+      this.config.get<string>('NODE_ENV') !== 'production' &&
+      this.config.get<string>('AI_DIAGNOSTICS_ENABLED') === 'true'
+    );
+  }
+
+  private assertDiagnosticsEnabled() {
+    if (!this.diagnosticsEnabled()) {
+      throw new NotFoundException('AI diagnostics are disabled.');
+    }
+  }
+}
