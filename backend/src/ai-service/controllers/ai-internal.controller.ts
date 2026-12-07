@@ -25,11 +25,12 @@ export class AiInternalController {
 
   @Get('health')
   health(): AiServiceHealth {
+    const taskCount = this.tasks.list().length;
     return {
       service: 'gametour-ai-service',
       status: 'ok',
-      mode: 'base-only',
-      taskCount: this.tasks.list().length,
+      mode: taskCount > 0 ? 'tasks-enabled' : 'base-only',
+      taskCount,
       diagnosticsEnabled: this.diagnosticsEnabled(),
     };
   }
@@ -66,8 +67,8 @@ export class AiInternalController {
       execution: {
         service: 'gametour-ai-service',
         handler: handler.constructor.name,
-        provider: null,
-        model: null,
+        provider: handler.provider ?? null,
+        model: handler.model ?? null,
         durationMs: Date.now() - startedAt,
       },
     };

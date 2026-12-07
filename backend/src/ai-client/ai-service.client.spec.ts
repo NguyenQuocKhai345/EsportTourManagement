@@ -66,4 +66,43 @@ describe('AiServiceClient', () => {
 
     await expect(client.health()).rejects.toThrow(BadGatewayException);
   });
+
+  it('executes registered AI tasks via POST /tasks with the internal token', async () => {
+    const taskResult = {
+      requestId: '11111111-1111-4111-8111-111111111111',
+      taskCode: 'AI001',
+      contractVersion: '1.0',
+      status: 'COMPLETED',
+      result: { rankedCandidates: [] },
+      execution: {
+        service: 'gametour-ai-service',
+        handler: 'Ai001CandidateRankingHandler',
+        provider: 'rule-based-baseline',
+        model: 'ai001-deterministic-v1',
+        durationMs: 4,
+      },
+    };
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ success: true, statusCode: 201, data: taskResult }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const client = new AiServiceClient({
+      get: (key: string, fallback?: string) => configValues[key] ?? fallback,
+    } as any);
+
+    await expect(
+      client.executeTask({
+        requestId: taskResult.requestId,
+        taskCode: 'AI001',
+        contractVersion: '1.0',
+        input: { sample: true },
+      }),
+    ).resolves.toEqual(taskResult);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/internal/ai/v1/tasks',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
 });

@@ -559,12 +559,15 @@ model RegistrationAIReview {
 }
 
 model AICandidateRankingRun {
-  id            Int      @id @default(autoincrement())
-  teamId        Int
-  requestedById Int
-  modelName     String?  @db.VarChar(100)
-  input         Json?
-  createdAt     DateTime @default(now())
+  id              Int      @id @default(autoincrement())
+  teamId          Int
+  requestedById   Int
+  requestId       String?  @db.VarChar(64)
+  contractVersion String?  @db.VarChar(30)
+  provider        String?  @db.VarChar(60)
+  modelName       String?  @db.VarChar(100)
+  input           Json?
+  createdAt       DateTime @default(now())
 
   team        Team                     @relation(fields: [teamId], references: [id], onDelete: Cascade)
   requestedBy User                     @relation(fields: [requestedById], references: [id], onDelete: Restrict)
@@ -575,14 +578,17 @@ model AICandidateRankingRun {
 }
 
 model AICandidateRankingItem {
-  id            Int      @id @default(autoincrement())
-  runId         Int
-  joinRequestId Int
-  candidateId   Int
-  rank          Int
-  score         Float?
-  reason        String?  @db.Text
-  createdAt     DateTime @default(now())
+  id                    Int      @id @default(autoincrement())
+  runId                 Int
+  joinRequestId         Int
+  candidateId           Int
+  rank                  Int
+  score                 Float?
+  confidence            Float?
+  preferredRatingSource String?  @db.VarChar(40)
+  reason                String?  @db.Text
+  analysis              Json?
+  createdAt             DateTime @default(now())
 
   run         AICandidateRankingRun @relation(fields: [runId], references: [id], onDelete: Cascade)
   joinRequest TeamJoinRequest       @relation(fields: [joinRequestId], references: [id], onDelete: Cascade)

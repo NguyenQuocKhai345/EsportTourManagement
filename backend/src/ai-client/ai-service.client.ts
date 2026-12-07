@@ -8,6 +8,8 @@ import { ConfigService } from '@nestjs/config';
 import {
   AiDiagnosticsEcho,
   AiServiceHealth,
+  AiTaskRequest,
+  AiTaskResult,
 } from '../ai-contracts/ai-service.contract';
 import { AiDiagnosticsEchoDto } from '../ai-contracts/ai-diagnostics.dto';
 
@@ -31,6 +33,15 @@ export class AiServiceClient {
     return this.request<AiDiagnosticsEcho>('/diagnostics/echo', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  }
+
+  async executeTask<TInput, TResult>(
+    request: AiTaskRequest<TInput>,
+  ): Promise<AiTaskResult<TResult>> {
+    return this.request<AiTaskResult<TResult>>('/tasks', {
+      method: 'POST',
+      body: JSON.stringify(request),
     });
   }
 

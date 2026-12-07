@@ -25,3 +25,4 @@ Tài liệu mô tả hiện trạng phải được đối chiếu với source 
 ## AI Service
 
 - [Nền tảng AI Service](./ai-service/base.md): tiến trình độc lập, contract AI00x, luồng request, cấu hình local, diagnostics và lựa chọn provider.
+- [AI001 — Xếp hạng ứng viên xin gia nhập đội](./ai-service/ai001.md): API Captain, quy tắc đánh giá 2 nguồn rating độc lập, lọc PII, lưu trữ và kiểm thử Giai đoạn 1.

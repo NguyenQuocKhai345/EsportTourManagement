@@ -24,6 +24,7 @@ import {
   UpdateTeamDto,
 } from './dto/team.dto';
 import { TeamsService } from './teams.service';
+import { TeamCandidateRankingService } from './team-candidate-ranking.service';
 
 @ApiTags('Teams')
 @Controller({ path: 'categories/:categoryId/teams', version: '1' })
@@ -48,19 +49,22 @@ export class TeamsController {
     @Query() query: TeamListQueryDto,
     @Req() req: any,
   ) {
-    return this.teams.list(categoryId, query, req.user?.id);
+    return this.teams.list(categoryId, query, req.user);
   }
 }
 
 @ApiTags('Teams')
 @Controller({ path: 'teams', version: '1' })
 export class TeamDetailsController {
-  constructor(private readonly teams: TeamsService) {}
+  constructor(
+    private readonly teams: TeamsService,
+    private readonly candidateRanking: TeamCandidateRankingService,
+  ) {}
 
   @Get(':id')
   @Public()
   get(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
-    return this.teams.getById(id, req.user?.id);
+    return this.teams.getById(id, req.user);
   }
 
   @Patch(':id')
@@ -149,5 +153,15 @@ export class TeamDetailsController {
     @Req() req: any,
   ) {
     return this.teams.rejectJoinRequest(id, requestId, req.user);
+  }
+
+  @Post(':id/candidate-rankings')
+  @ApiBearerAuth('accessToken')
+  @Roles(Role.PLAYER)
+  rankPendingCandidates(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: any,
+  ) {
+    return this.candidateRanking.rankPendingCandidates(id, req.user);
   }
 }

@@ -4,7 +4,7 @@
 
 AI Service là một tiến trình NestJS riêng, chạy mặc định ở cổng `8000`. Backend chính tiếp tục chạy mặc định ở cổng `3000` và là cổng duy nhất mà frontend gọi. AI Service chỉ nhận lời gọi nội bộ từ Backend qua secret dùng chung.
 
-Phần hiện tại là nền tảng vận hành và contract mở rộng cho các tác vụ `AI00x`. Chưa có AI001, chưa có kết nối model/provider bên ngoài, chưa có RAG, chưa ghi dữ liệu AI vào database. Danh sách capabilities hiện rỗng. Provider hiện là adapter chưa cấu hình; không có nội dung nào được gửi ra API ngoài.
+Phần hiện tại gồm nền tảng vận hành `AI00x` và **AI001 Giai đoạn 1** (`rule-based-baseline`, chưa nối model/provider bên ngoài, chưa có RAG). Danh sách capabilities hiện có `AI001` (contract version `1.0`). Provider hiện vẫn là adapter chưa cấu hình (`UnconfiguredAiProvider`); chưa có nội dung nào được gửi ra API LLM bên ngoài. Xem chi tiết AI001 tại [ai001.md](./ai001.md).
 
 ## Sơ đồ luồng
 
@@ -26,14 +26,18 @@ Frontend không gọi trực tiếp cổng 8000. Backend xác thực người d�
 | Thành phần | File | Trách nhiệm |
 | --- | --- | --- |
 | Contract dùng chung | `src/ai-contracts/ai-service.contract.ts` | Cấu trúc request, task handler, capability, health và execution metadata. |
+| Contract AI001 | `src/ai-contracts/ai001-candidate-ranking.contract.ts` | Input/output contract v1.0 và runtime validator cho tác vụ AI001. |
 | DTO chẩn đoán | `src/ai-contracts/ai-diagnostics.dto.ts` | Validate payload echo. |
 | Tiến trình độc lập | `src/ai-service/main.ts` | Khởi tạo Nest app riêng, prefix `/internal/ai/v1`, cổng `AI_PORT`. |
-| Module AI | `src/ai-service/ai-service.module.ts` | Đăng ký controller, registry, token guard và provider port. |
-| Registry | `src/ai-service/core/ai-task-registry.ts` | Tra cứu task theo mã; phát hiện mã trùng; hiện chưa đăng ký task nào. |
+| Module AI | `src/ai-service/ai-service.module.ts` | Đăng ký controller, registry, task AI001, token guard và provider port. |
+| Registry | `src/ai-service/core/ai-task-registry.ts` | Tra cứu task theo mã; phát hiện mã trùng; hiện đã đăng ký `AI001`. |
+| AI001 Handler (GĐ1) | `src/ai-service/tasks/ai001/ai001-candidate-ranking.handler.ts` | Đánh giá ứng viên xin gia nhập đội (rule-based baseline, chưa dùng LLM). |
+| Rating Evidence Evaluator | `src/ai-service/tasks/ai001/rating-evidence.evaluator.ts` | Đánh giá độc lập độ mới Game Rating và bằng chứng System Rating. |
 | Provider port | `src/ai-service/core/ai-provider.port.ts` | Interface để sau này thay/chọn provider; implementation hiện báo chưa cấu hình. |
 | Internal controller | `src/ai-service/controllers/ai-internal.controller.ts` | Health, capabilities, thực thi task đã đăng ký và diagnostic echo. |
 | Internal auth | `src/ai-service/guards/ai-internal-token.guard.ts` | So sánh `x-ai-service-token` với `AI_INTERNAL_TOKEN`. |
-| Backend client | `src/ai-client/ai-service.client.ts` | Gọi service nội bộ, timeout và chuyển lỗi thành HTTP exception của Backend. |
+| Backend client | `src/ai-client/ai-service.client.ts` | Gọi service nội bộ (`health`, `diagnosticEcho`, `executeTask`), timeout và chuẩn hóa lỗi. |
+| API Captain AI001 | `src/modules/teams/team-candidate-ranking.service.ts` | Kiểm tra quyền Captain, lọc PII, gọi AI001, validate và lưu DB. |
 | API chẩn đoán admin | `src/ai-client/admin-ai-diagnostics.controller.ts` | Endpoint có đăng nhập và role ADMIN để kiểm tra kết nối. |
 
 ## API và luồng thực thi hiện có
@@ -54,7 +58,7 @@ Các route dưới `/internal/ai/v1` yêu cầu header `x-ai-service-token`:
 - `POST /tasks`
 - `POST /diagnostics/echo` (chỉ bật ngoài production khi `AI_DIAGNOSTICS_ENABLED=true`)
 
-`POST /tasks` chỉ chạy task đã được đăng ký. Ví dụ gửi `AI001` lúc này sẽ trả 404 vì handler chưa tồn tại. Không có fallback tự bịa kết quả.
+`POST /tasks` chỉ chạy task đã được đăng ký. Hiện `AI001` (version `1.0`) đã được đăng ký ở chế độ Giai đoạn 1 (`rule-based-baseline`); các mã chưa đăng ký như `AI002` vẫn trả 404. Không có fallback tự bịa kết quả.
 
 ## Chạy local
 
@@ -88,8 +92,6 @@ npm run start:ai:dev
 
 ## Cấu hình và lỗi
 
-| Biến | Ý nghĩa | Mặc định |
-| --- | --- | --- |
 | Biến | File đọc | Ý nghĩa / lấy giá trị ở đâu | Mặc định hoặc ví dụ |
 | --- | --- | --- | --- |
 | `AI_PORT` | `.env.ai` | Port AI Service lắng nghe; chọn port chưa bị tiến trình khác dùng. | `8000` |

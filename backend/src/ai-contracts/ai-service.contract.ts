@@ -15,6 +15,8 @@ export interface AiTaskHandler<TInput = unknown, TResult = unknown> {
   readonly taskCode: `AI${string}`;
   readonly contractVersion: string;
   readonly description?: string;
+  readonly provider?: string | null;
+  readonly model?: string | null;
   execute(input: TInput, context: AiTaskContext): Promise<TResult>;
 }
 
@@ -42,7 +44,7 @@ export interface AiTaskResult<TResult = unknown> {
 export interface AiServiceHealth {
   service: 'gametour-ai-service';
   status: 'ok';
-  mode: 'base-only';
+  mode: 'base-only' | 'tasks-enabled';
   taskCount: number;
   diagnosticsEnabled: boolean;
 }
