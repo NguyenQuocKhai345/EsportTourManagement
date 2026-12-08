@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  GatewayTimeoutException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { AiServiceClient } from './ai-service.client';
@@ -104,5 +105,27 @@ describe('AiServiceClient', () => {
       'http://127.0.0.1:8000/internal/ai/v1/tasks',
       expect.objectContaining({ method: 'POST' }),
     );
+  });
+
+  it('preserves 503 and 504 errors propagated from AI Service', async () => {
+    const client = new AiServiceClient({
+      get: (key: string, fallback?: string) => configValues[key] ?? fallback,
+    } as any);
+
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ success: false, statusCode: 503, message: 'Rate limit exceeded' }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await expect(client.health()).rejects.toThrow(ServiceUnavailableException);
+
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ success: false, statusCode: 504, message: 'Provider timeout' }),
+        { status: 504, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await expect(client.health()).rejects.toThrow(GatewayTimeoutException);
   });
 });

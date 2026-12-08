@@ -11,6 +11,7 @@
   "scripts": {
     "seed": "ts-node prisma/seed.ts",
     "seed:games": "ts-node prisma/seed-games.ts",
+    "seed:profiles": "ts-node prisma/seed-player-profiles.ts",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

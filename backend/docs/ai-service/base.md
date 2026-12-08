@@ -4,7 +4,7 @@
 
 AI Service là một tiến trình NestJS riêng, chạy mặc định ở cổng `8000`. Backend chính tiếp tục chạy mặc định ở cổng `3000` và là cổng duy nhất mà frontend gọi. AI Service chỉ nhận lời gọi nội bộ từ Backend qua secret dùng chung.
 
-Phần hiện tại gồm nền tảng vận hành `AI00x` và **AI001 Giai đoạn 1** (`rule-based-baseline`, chưa nối model/provider bên ngoài, chưa có RAG). Danh sách capabilities hiện có `AI001` (contract version `1.0`). Provider hiện vẫn là adapter chưa cấu hình (`UnconfiguredAiProvider`); chưa có nội dung nào được gửi ra API LLM bên ngoài. Xem chi tiết AI001 tại [ai001.md](./ai001.md).
+Phần hiện tại gồm nền tảng vận hành `AI00x`, **AI001 Giai đoạn 1 & Giai đoạn 2** (hỗ trợ cả `rule-based-baseline` khi `AI_PROVIDER=none` lẫn **Hybrid LLM** qua các adapter `groq`, `openrouter`, `openai-compatible` và `gemini`), chưa có RAG. Danh sách capabilities hiện có `AI001` (contract version `1.0`). API key của provider chỉ nằm ở `backend/.env.ai` phía AI Service; Backend chính không đọc API key. Xem chi tiết AI001 tại [ai001.md](./ai001.md).
 
 ## Sơ đồ luồng
 
@@ -31,9 +31,10 @@ Frontend không gọi trực tiếp cổng 8000. Backend xác thực người d�
 | Tiến trình độc lập | `src/ai-service/main.ts` | Khởi tạo Nest app riêng, prefix `/internal/ai/v1`, cổng `AI_PORT`. |
 | Module AI | `src/ai-service/ai-service.module.ts` | Đăng ký controller, registry, task AI001, token guard và provider port. |
 | Registry | `src/ai-service/core/ai-task-registry.ts` | Tra cứu task theo mã; phát hiện mã trùng; hiện đã đăng ký `AI001`. |
-| AI001 Handler (GĐ1) | `src/ai-service/tasks/ai001/ai001-candidate-ranking.handler.ts` | Đánh giá ứng viên xin gia nhập đội (rule-based baseline, chưa dùng LLM). |
-| Rating Evidence Evaluator | `src/ai-service/tasks/ai001/rating-evidence.evaluator.ts` | Đánh giá độc lập độ mới Game Rating và bằng chứng System Rating. |
-| Provider port | `src/ai-service/core/ai-provider.port.ts` | Interface để sau này thay/chọn provider; implementation hiện báo chưa cấu hình. |
+| AI001 Handler (GĐ1 & GĐ2) | `src/ai-service/tasks/ai001/ai001-candidate-ranking.handler.ts` | Đánh giá ứng viên xin gia nhập đội (tự chọn `RULE_BASED_BASELINE` hoặc `HYBRID_LLM` theo cấu hình `AI_PROVIDER`). |
+| Rating Evidence Evaluator | `src/ai-service/tasks/ai001/rating-evidence.evaluator.ts` | Đánh giá độc lập độ mới Game Rating và bằng chứng System Rating bằng code. |
+| AI001 Prompt & Output Guard | `src/ai-service/tasks/ai001/ai001-prompt.builder.ts`, `ai001-llm-output.validator.ts` | Xây prompt Hybrid có rubric và kiểm tra chống bịa dữ liệu (ID, thứ hạng, luật cứng eligibility). |
+| Provider port & adapters | `src/ai-service/core/ai-provider.port.ts`, `src/ai-service/providers/*` | Interface `AiProvider`, `OpenAiCompatibleAiProvider` (Groq/OpenRouter), `GeminiAiProvider` và factory đọc `.env.ai`. |
 | Internal controller | `src/ai-service/controllers/ai-internal.controller.ts` | Health, capabilities, thực thi task đã đăng ký và diagnostic echo. |
 | Internal auth | `src/ai-service/guards/ai-internal-token.guard.ts` | So sánh `x-ai-service-token` với `AI_INTERNAL_TOKEN`. |
 | Backend client | `src/ai-client/ai-service.client.ts` | Gọi service nội bộ (`health`, `diagnosticEcho`, `executeTask`), timeout và chuẩn hóa lỗi. |
@@ -98,12 +99,18 @@ npm run start:ai:dev
 | `AI_HOST` | `.env.ai` | Địa chỉ network interface để bind. Dùng loopback khi chạy local; môi trường container/private network có thể cần `0.0.0.0`. | `127.0.0.1` local |
 | `AI_SERVICE_URL` | `.env` | URL gốc mà Backend gọi; ghép với route `/health` hoặc `/diagnostics/echo`. Đặt theo địa chỉ mà Backend nhìn thấy được. | `http://127.0.0.1:8000/internal/ai/v1` |
 | `AI_INTERNAL_TOKEN` | Cả hai file | Secret tự tạo để Backend chứng minh lời gọi nội bộ; không lấy từ provider. Tạo chuỗi ngẫu nhiên tối thiểu 32 ký tự rồi sao chép giống nhau vào hai file. | Bắt buộc |
-| `AI_SERVICE_TIMEOUT_MS` | `.env` | Thời gian Backend chờ AI Service trả lời, tính bằng millisecond. Có thể tăng khi task tương lai xử lý lâu hơn. | `10000` |
+| `AI_SERVICE_TIMEOUT_MS` | `.env` | Thời gian Backend chờ AI Service trả lời (ms). Nên lớn hơn `AI_PROVIDER_TIMEOUT_MS` khi bật LLM. | `25000` |
 | `AI_DIAGNOSTICS_ENABLED` | Cả hai file | Bật echo diagnostic. Phải là `true` ở cả hai phía; không bật khi production. | `true` local, `false` production |
+| `AI_PROVIDER` | `.env.ai` | Chọn provider LLM: `none`, `groq`, `openrouter`, `openai-compatible`, hoặc `gemini`. Đặt `none` để chạy baseline không cần API key. | `none` |
+| `AI_API_KEY` | `.env.ai` | API key tạo từ dashboard của provider đã chọn. Chỉ đặt ở `.env.ai` local, không đưa vào git/chat. | Bắt buộc khi `AI_PROVIDER != none` |
+| `AI_MODEL` | `.env.ai` | Mã model theo tài liệu provider (VD: `llama-3.3-70b-versatile`, `meta-llama/llama-3.3-70b-instruct:free`, `gemini-3.5-flash-lite`). | Bắt buộc khi `AI_PROVIDER != none` |
+| `AI_PROVIDER_BASE_URL` | `.env.ai` | Ghi đè endpoint API (mặc định có sẵn cho `groq`, `openrouter`, `gemini`; bắt buộc với `openai-compatible`). | Mặc định theo provider |
+| `AI_PROVIDER_TIMEOUT_MS` | `.env.ai` | Thời gian AI Service chờ phản hồi từ LLM provider (ms). | `20000` |
+| `AI_PROVIDER_TEMPERATURE` | `.env.ai` | Độ sáng tạo khi sinh JSON đánh giá (giữ thấp để ổn định). | `0.2` |
+| `AI_PROVIDER_MAX_TOKENS` | `.env.ai` | Giới hạn số token đầu ra tối đa cho mỗi lần gọi provider. | `2048` |
+| `AI_PROVIDER_JSON_MODE` | `.env.ai` | Gửi `response_format: json_object` với OpenAI-compatible API; đặt `false` nếu model tùy chỉnh không hỗ trợ. | `true` |
 
-Các biến AI còn lại không cần API key: base hiện chưa tích hợp nhà cung cấp LLM. Khi chọn provider sau này, API key và model ID sẽ do dashboard/tài liệu chính thức của provider cấp; khi đó mới bổ sung biến tương ứng vào `.env.ai` và `.env.ai.example` (placeholder, không chứa key thật).
-
-Backend trả 503 nếu service chưa cấu hình/không kết nối được, 504 nếu timeout, 502 nếu service trả envelope không hợp lệ. Token không hợp lệ bị từ chối ở AI Service. Cần giữ token giống nhau ở hai tiến trình.
+Nếu gọi LLM provider bị lỗi khi `AI_PROVIDER != none`, AI Service trả lỗi rõ ràng và Backend giữ nguyên mã lỗi phù hợp: `502` (sai key/JSON hỏng/vi phạm anti-hallucination), `503` (429 rate limit/hết quota hoặc không kết nối được), `504` (timeout). Không có fallback âm thầm tự bịa kết quả và không tự chuyển sang model trả phí.
 
 ## Hướng mở rộng thành AI00x
 

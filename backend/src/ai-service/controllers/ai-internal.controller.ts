@@ -3,14 +3,22 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Inject,
   NotFoundException,
+  Optional,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { AiDiagnosticsEcho, AiServiceHealth, AiTaskResult } from '../../ai-contracts/ai-service.contract';
+import {
+  AiDiagnosticsEcho,
+  AiServiceHealth,
+  AiTaskExecutionMeta,
+  AiTaskResult,
+} from '../../ai-contracts/ai-service.contract';
 import { AiDiagnosticsEchoDto } from '../../ai-contracts/ai-diagnostics.dto';
+import { AI_PROVIDER, AiProvider } from '../core/ai-provider.port';
 import { AiTaskRegistry } from '../core/ai-task-registry';
 import { AiInternalTokenGuard } from '../guards/ai-internal-token.guard';
 import { AiTaskRequestDto } from '../dto/ai-task-request.dto';
@@ -21,6 +29,9 @@ export class AiInternalController {
   constructor(
     private readonly tasks: AiTaskRegistry,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(AI_PROVIDER)
+    private readonly aiProvider?: AiProvider,
   ) {}
 
   @Get('health')
@@ -32,6 +43,8 @@ export class AiInternalController {
       mode: taskCount > 0 ? 'tasks-enabled' : 'base-only',
       taskCount,
       diagnosticsEnabled: this.diagnosticsEnabled(),
+      provider: this.aiProvider?.name ?? 'unconfigured',
+      providerConfigured: Boolean(this.aiProvider?.isConfigured()),
     };
   }
 
@@ -53,10 +66,20 @@ export class AiInternalController {
     }
 
     const startedAt = Date.now();
+    let executionMeta: AiTaskExecutionMeta = {
+      provider: handler.provider ?? null,
+      model: handler.model ?? null,
+    };
     const result = await handler.execute(dto.input, {
       requestId: dto.requestId,
       taskCode: dto.taskCode,
       contractVersion: dto.contractVersion,
+      setExecutionMeta: (meta) => {
+        executionMeta = {
+          ...executionMeta,
+          ...meta,
+        };
+      },
     });
     return {
       requestId: dto.requestId,
@@ -67,9 +90,10 @@ export class AiInternalController {
       execution: {
         service: 'gametour-ai-service',
         handler: handler.constructor.name,
-        provider: handler.provider ?? null,
-        model: handler.model ?? null,
+        provider: executionMeta.provider ?? null,
+        model: executionMeta.model ?? null,
         durationMs: Date.now() - startedAt,
+        ...(executionMeta.usage ? { usage: executionMeta.usage } : {}),
       },
     };
   }

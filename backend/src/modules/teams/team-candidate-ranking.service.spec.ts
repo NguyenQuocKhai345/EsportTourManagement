@@ -15,6 +15,7 @@ import {
 } from '../../generated/prisma/enums';
 import { Ai001CandidateRankingHandler } from '../../ai-service/tasks/ai001/ai001-candidate-ranking.handler';
 import {
+  humanizeSummaryWithCandidateNames,
   sanitizeCandidateMessage,
   TeamCandidateRankingService,
 } from './team-candidate-ranking.service';
@@ -75,6 +76,18 @@ describe('TeamCandidateRankingService', () => {
         'Mình main Duelist, liên hệ 0912345678 hoặc player@example.com nhé',
       ),
     ).toBe('Mình main Duelist, liên hệ [redacted-phone] hoặc [redacted-email] nhé');
+  });
+
+  it('replaces raw joinRequestId references in LLM summary with candidate names on Backend side', () => {
+    expect(
+      humanizeSummaryWithCandidateNames(
+        'Trong 2 ứng viên, ứng viên 901122 đứng đầu, theo sau là #901120.',
+        [
+          { joinRequestId: 901122, name: 'Người chơi 2' },
+          { joinRequestId: 901120, name: 'Người chơi 3' },
+        ],
+      ),
+    ).toBe('Trong 2 ứng viên, Người chơi 2 đứng đầu, theo sau là Người chơi 3.');
   });
 
   it('rejects non-captain, SOLO category, non-DRAFT team, and empty pending requests', async () => {

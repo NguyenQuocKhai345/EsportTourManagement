@@ -83,6 +83,12 @@ export class AiServiceClient {
         typeof envelope?.message === 'string'
           ? envelope.message
           : `AI Service returned HTTP ${response.status}.`;
+      if (response.status === 503) {
+        throw new ServiceUnavailableException(message);
+      }
+      if (response.status === 504) {
+        throw new GatewayTimeoutException(message);
+      }
       throw new BadGatewayException(message);
     }
     return envelope.data;

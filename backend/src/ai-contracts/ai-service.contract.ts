@@ -5,10 +5,22 @@ export interface AiTaskRequest<TInput = Record<string, unknown>> {
   input: TInput;
 }
 
+export interface AiTaskExecutionUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+export interface AiTaskExecutionMeta {
+  provider?: string | null;
+  model?: string | null;
+  usage?: AiTaskExecutionUsage;
+}
+
 export interface AiTaskContext {
   requestId: string;
   taskCode: string;
   contractVersion: string;
+  setExecutionMeta?: (meta: AiTaskExecutionMeta) => void;
 }
 
 export interface AiTaskHandler<TInput = unknown, TResult = unknown> {
@@ -38,6 +50,7 @@ export interface AiTaskResult<TResult = unknown> {
     provider: string | null;
     model: string | null;
     durationMs: number;
+    usage?: AiTaskExecutionUsage;
   };
 }
 
@@ -47,6 +60,8 @@ export interface AiServiceHealth {
   mode: 'base-only' | 'tasks-enabled';
   taskCount: number;
   diagnosticsEnabled: boolean;
+  provider: string;
+  providerConfigured: boolean;
 }
 
 export interface AiDiagnosticsEcho {

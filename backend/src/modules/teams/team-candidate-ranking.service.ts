@@ -51,6 +51,25 @@ export function sanitizeCandidateMessage(message: string | null): string | null 
     .replace(PHONE_PATTERN, '[redacted-phone]');
 }
 
+/**
+ * Replace raw joinRequestId numbers that an LLM may mention in summary text
+ * with the candidate's display name on the Backend side (keeping AI Service PII-free).
+ */
+export function humanizeSummaryWithCandidateNames(
+  summary: string,
+  candidates: Array<{ joinRequestId: number; name: string }>,
+): string {
+  let result = summary;
+  for (const { joinRequestId, name } of candidates) {
+    const idStr = String(joinRequestId);
+    result = result.replace(
+      new RegExp(`(?:ứng viên\\s*)?(?:joinRequestId\\s*[:#]?\\s*|#)?\\b${idStr}\\b`, 'gi'),
+      name,
+    );
+  }
+  return result;
+}
+
 @Injectable()
 export class TeamCandidateRankingService {
   constructor(
@@ -407,6 +426,15 @@ export class TeamCandidateRankingService {
       return run;
     });
 
+    const candidateDisplayList = pendingRequests.map((req) => ({
+      joinRequestId: req.id,
+      name: req.user.name,
+    }));
+    const humanizedSummary = humanizeSummaryWithCandidateNames(
+      validatedResult.summary,
+      candidateDisplayList,
+    );
+
     return {
       runId: savedRun.id,
       requestId: savedRun.requestId,
@@ -424,7 +452,7 @@ export class TeamCandidateRankingService {
         rankMin: team.category.rankMin,
         rankMax: team.category.rankMax,
       },
-      summary: validatedResult.summary,
+      summary: humanizedSummary,
       missingProfileCount: validatedResult.missingProfileCount,
       evaluationMode: validatedResult.evaluationMode,
       execution: taskResponse.execution,

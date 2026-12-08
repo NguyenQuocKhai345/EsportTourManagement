@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AI001_CONTRACT_VERSION,
   AI001_TASK_CODE,
@@ -14,6 +14,9 @@ import {
   AiTaskContext,
   AiTaskHandler,
 } from '../../../ai-contracts/ai-service.contract';
+import { AI_PROVIDER, AiProvider } from '../../core/ai-provider.port';
+import { validateAndMergeAi001LlmOutput } from './ai001-llm-output.validator';
+import { buildAi001HybridPrompts } from './ai001-prompt.builder';
 import { evaluateCandidateRatingSources } from './rating-evidence.evaluator';
 
 function round2(value: number): number {
@@ -27,6 +30,7 @@ function clamp(value: number, min: number, max: number): number {
 interface CandidateScoringDraft {
   candidate: Ai001CandidateInput;
   eligibilityTier: number;
+  hardIneligible: boolean;
   ranked: Omit<Ai001RankedCandidate, 'rank'>;
 }
 
@@ -37,13 +41,19 @@ export class Ai001CandidateRankingHandler
   readonly taskCode = AI001_TASK_CODE;
   readonly contractVersion = AI001_CONTRACT_VERSION;
   readonly description =
-    'Đánh giá mức phù hợp và xếp hạng ứng viên xin gia nhập đội (AI001 - Giai đoạn 1 rule-based baseline).';
+    'Đánh giá mức phù hợp và xếp hạng ứng viên xin gia nhập đội (AI001 - hỗ trợ rule-based baseline và Hybrid LLM).';
   readonly provider = 'rule-based-baseline';
   readonly model = 'ai001-deterministic-v1';
 
+  constructor(
+    @Optional()
+    @Inject(AI_PROVIDER)
+    private readonly aiProvider?: AiProvider,
+  ) {}
+
   async execute(
     rawInput: Ai001CandidateRankingInput,
-    _context: AiTaskContext,
+    context: AiTaskContext,
   ): Promise<Ai001CandidateRankingResult> {
     let input: Ai001CandidateRankingInput;
     try {
@@ -56,6 +66,11 @@ export class Ai001CandidateRankingHandler
 
     const drafts = input.candidates.map((candidate) =>
       this.scoreCandidate(candidate, input),
+    );
+    const hardIneligibleIds = new Set(
+      drafts
+        .filter((draft) => draft.hardIneligible)
+        .map((draft) => draft.candidate.joinRequestId),
     );
 
     drafts.sort((a, b) => {
@@ -104,13 +119,50 @@ export class Ai001CandidateRankingHandler
       );
     }
 
-    return {
+    const baselineResult: Ai001CandidateRankingResult = {
       evaluatedAt: input.evaluatedAt,
       evaluationMode: 'RULE_BASED_BASELINE',
       summary: `${summaryParts.join('; ')}.`,
       missingProfileCount,
       rankedCandidates,
     };
+
+    if (!this.aiProvider || !this.aiProvider.isConfigured()) {
+      context.setExecutionMeta?.({
+        provider: this.provider,
+        model: this.model,
+      });
+      return baselineResult;
+    }
+
+    const { systemPrompt, userPrompt } = buildAi001HybridPrompts(
+      input,
+      baselineResult,
+      hardIneligibleIds,
+    );
+
+    const completion = await this.aiProvider.complete<unknown>({
+      taskCode: this.taskCode,
+      contractVersion: this.contractVersion,
+      requestId: context.requestId,
+      systemPrompt,
+      userPrompt,
+    });
+
+    const hybridResult = validateAndMergeAi001LlmOutput(
+      completion.result,
+      input,
+      baselineResult,
+      hardIneligibleIds,
+    );
+
+    context.setExecutionMeta?.({
+      provider: completion.provider,
+      model: completion.model,
+      usage: completion.usage,
+    });
+
+    return hybridResult;
   }
 
   private scoreCandidate(
@@ -132,6 +184,7 @@ export class Ai001CandidateRankingHandler
       return {
         candidate,
         eligibilityTier: 3,
+        hardIneligible: true,
         ranked: {
           joinRequestId: candidate.joinRequestId,
           score: 0,
@@ -280,6 +333,7 @@ export class Ai001CandidateRankingHandler
     return {
       candidate,
       eligibilityTier,
+      hardIneligible: rankBoundsStatus !== 'OK',
       ranked: {
         joinRequestId: candidate.joinRequestId,
         score,

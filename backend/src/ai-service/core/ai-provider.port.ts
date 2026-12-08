@@ -4,8 +4,12 @@ export interface AiCompletionRequest {
   taskCode: string;
   contractVersion: string;
   requestId: string;
-  input: Record<string, unknown>;
+  systemPrompt?: string;
+  userPrompt?: string;
+  input?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  temperature?: number;
+  maxOutputTokens?: number;
 }
 
 export interface AiCompletionResponse<T = unknown> {
@@ -21,13 +25,15 @@ export interface AiCompletionResponse<T = unknown> {
 /** Provider boundary. Concrete external APIs can be added without changing task contracts. */
 export interface AiProvider {
   readonly name: string;
+  readonly model: string | null;
   isConfigured(): boolean;
   complete<T = unknown>(request: AiCompletionRequest): Promise<AiCompletionResponse<T>>;
 }
 
-/** The base service intentionally has no external provider configured yet. */
+/** Default provider when AI_PROVIDER=none; tasks stay on deterministic/baseline mode or report unconfigured. */
 export class UnconfiguredAiProvider implements AiProvider {
   readonly name = 'unconfigured';
+  readonly model = null;
 
   isConfigured() {
     return false;

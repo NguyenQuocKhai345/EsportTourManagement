@@ -3,6 +3,7 @@ import * as argon2 from 'argon2';
 import { createHash } from 'crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
+import { seedDemoPlayerProfiles } from './seed-player-profiles';
 
 const DEMO_ID = 900_000;
 const id = (value: number) => DEMO_ID + value;
@@ -1472,6 +1473,8 @@ async function main() {
       },
       { maxWait: 10_000, timeout: 60_000 },
     );
+
+    await seedDemoPlayerProfiles(prisma);
 
     console.info('Demo seed completed. Demo account password: Demo@123456');
     console.info('Demo account emails use the @etm.demo domain.');
