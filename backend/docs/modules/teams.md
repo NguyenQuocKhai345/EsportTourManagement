@@ -19,7 +19,9 @@ Module `src/modules/teams` quản lý Team trong đúng một Category, thông t
 | GET | `/api/v1/teams/:id/join-requests` | Captain | Phân trang/lọc status; user relation chỉ id/name. |
 | POST | `/api/v1/teams/:id/join-requests/:requestId/accept` | Captain | Accept request và thêm member atomically. |
 | POST | `/api/v1/teams/:id/join-requests/:requestId/reject` | Captain | Reject pending request, không đổi roster. |
-| POST | `/api/v1/teams/:id/candidate-rankings` | Captain, DRAFT, TEAM | Gọi AI001 (GĐ1 rule-based baseline) xếp hạng các `PENDING` join request, lưu `AICandidateRankingRun`/`Item`; AI không tự accept. |
+| POST | `/api/v1/teams/:id/candidate-rankings` | Captain, DRAFT, TEAM | Gọi AI001 xếp hạng các `PENDING` join request, áp dụng cooldown (`429`) + giới hạn ứng viên, lưu `AICandidateRankingRun`/`Item`; AI không tự accept. |
+| GET | `/api/v1/teams/:id/candidate-rankings` | Captain | Liệt kê lịch sử các lần chạy AI001 của đội (phân trang), kèm cờ `isStale` và `staleReasons`. |
+| GET | `/api/v1/teams/:id/candidate-rankings/:runId` | Captain | Xem chi tiết 1 lần chạy AI001 của đội kèm trạng thái hiện tại của từng join request và cờ `isStale`. |
 
 ## Bảng và ý nghĩa
 

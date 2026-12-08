@@ -14,6 +14,8 @@ export interface AiTaskExecutionMeta {
   provider?: string | null;
   model?: string | null;
   usage?: AiTaskExecutionUsage;
+  fallbackUsed?: boolean;
+  primaryProvider?: string | null;
 }
 
 export interface AiTaskContext {
@@ -51,6 +53,8 @@ export interface AiTaskResult<TResult = unknown> {
     model: string | null;
     durationMs: number;
     usage?: AiTaskExecutionUsage;
+    fallbackUsed?: boolean;
+    primaryProvider?: string | null;
   };
 }
 
@@ -62,6 +66,8 @@ export interface AiServiceHealth {
   diagnosticsEnabled: boolean;
   provider: string;
   providerConfigured: boolean;
+  fallbackProvider?: string | null;
+  fallbackConfigured?: boolean;
 }
 
 export interface AiDiagnosticsEcho {

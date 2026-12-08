@@ -160,6 +160,12 @@ export class Ai001CandidateRankingHandler
       provider: completion.provider,
       model: completion.model,
       usage: completion.usage,
+      ...(completion.fallbackUsed
+        ? {
+            fallbackUsed: true,
+            primaryProvider: completion.primaryProvider ?? null,
+          }
+        : {}),
     });
 
     return hybridResult;

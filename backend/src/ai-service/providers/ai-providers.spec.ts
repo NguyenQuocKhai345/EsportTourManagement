@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { createAiProvider } from './ai-provider.factory';
+import { FallbackAiProvider } from './fallback.provider';
 import { GeminiAiProvider } from './gemini.provider';
 import { OpenAiCompatibleAiProvider } from './openai-compatible.provider';
 
@@ -67,6 +68,116 @@ describe('AI Providers & Factory', () => {
       expect(gemini).toBeInstanceOf(GeminiAiProvider);
       expect(gemini.name).toBe('gemini');
       expect(gemini.isConfigured()).toBe(true);
+
+      const withFallback = createAiProvider(
+        makeConfig({
+          AI_PROVIDER: 'gemini',
+          AI_API_KEY: 'gemini-key',
+          AI_MODEL: 'gemini-3.5-flash-lite',
+          AI_FALLBACK_PROVIDER: 'groq',
+          AI_FALLBACK_API_KEY: 'groq-key',
+          AI_FALLBACK_MODEL: 'llama-3.3-70b-versatile',
+        }),
+      );
+      expect(withFallback).toBeInstanceOf(FallbackAiProvider);
+      expect(withFallback.name).toBe('gemini');
+      expect(withFallback.fallbackProviderName).toBe('groq');
+    });
+  });
+
+  describe('FallbackAiProvider', () => {
+    it('returns primary response with fallbackUsed=false when primary succeeds', async () => {
+      const primary = {
+        name: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        isConfigured: () => true,
+        complete: jest.fn().mockResolvedValue({
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          result: { summary: 'from gemini' },
+        }),
+      };
+      const fallback = {
+        name: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        isConfigured: () => true,
+        complete: jest.fn(),
+      };
+
+      const res = await new FallbackAiProvider(primary, fallback).complete({
+        taskCode: 'AI001',
+        contractVersion: '1.0',
+        requestId: 'fb-1',
+      });
+
+      expect(res.provider).toBe('gemini');
+      expect(res.fallbackUsed).toBe(false);
+      expect(fallback.complete).not.toHaveBeenCalled();
+    });
+
+    it('fails over to backup Groq provider when primary Gemini returns 503', async () => {
+      const primary = {
+        name: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        isConfigured: () => true,
+        complete: jest
+          .fn()
+          .mockRejectedValue(
+            new ServiceUnavailableException('Gemini high demand (HTTP 503)'),
+          ),
+      };
+      const fallback = {
+        name: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        isConfigured: () => true,
+        complete: jest.fn().mockResolvedValue({
+          provider: 'groq',
+          model: 'llama-3.3-70b-versatile',
+          result: { summary: 'from groq backup' },
+          usage: { inputTokens: 300, outputTokens: 120 },
+        }),
+      };
+
+      const res = await new FallbackAiProvider(primary, fallback).complete({
+        taskCode: 'AI001',
+        contractVersion: '1.0',
+        requestId: 'fb-2',
+      });
+
+      expect(primary.complete).toHaveBeenCalledTimes(1);
+      expect(fallback.complete).toHaveBeenCalledTimes(1);
+      expect(res.provider).toBe('groq');
+      expect(res.model).toBe('llama-3.3-70b-versatile');
+      expect(res.fallbackUsed).toBe(true);
+      expect(res.primaryProvider).toBe('gemini');
+      expect(res.result).toEqual({ summary: 'from groq backup' });
+    });
+
+    it('propagates error when both primary and fallback fail', async () => {
+      const primary = {
+        name: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        isConfigured: () => true,
+        complete: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Gemini 503')),
+      };
+      const fallback = {
+        name: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        isConfigured: () => true,
+        complete: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Groq 429')),
+      };
+
+      await expect(
+        new FallbackAiProvider(primary, fallback).complete({
+          taskCode: 'AI001',
+          contractVersion: '1.0',
+          requestId: 'fb-3',
+        }),
+      ).rejects.toThrow(ServiceUnavailableException);
     });
   });
 

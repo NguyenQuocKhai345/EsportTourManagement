@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  TooManyRequestsException,
 } from '../../format-response/errors/error';
 import {
   ParticipationType,
@@ -65,7 +66,14 @@ describe('TeamCandidateRankingService', () => {
       team: { findUnique: jest.fn() },
       teamJoinRequest: { findMany: jest.fn() },
       playerRating: { findMany: jest.fn() },
-      $transaction: jest.fn((cb: any) => cb(tx)),
+      aICandidateRankingRun: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      $transaction: jest.fn((arg: any) =>
+        typeof arg === 'function' ? arg(tx) : Promise.all(arg),
+      ),
     };
     return { prisma: { client } as any, client, tx };
   }
@@ -314,5 +322,137 @@ describe('TeamCandidateRankingService', () => {
       BadGatewayException,
     );
     expect(tx.aICandidateRankingRun.create).not.toHaveBeenCalled();
+  });
+
+  it('enforces per-team cooldown (429) and max candidate limit (400)', async () => {
+    const { prisma, client } = makePrismaMock();
+    const aiClient = { executeTask: jest.fn() } as any;
+    const config = {
+      get: (key: string) =>
+        key === 'AI001_COOLDOWN_SECONDS'
+          ? '30'
+          : key === 'AI001_MAX_CANDIDATES'
+            ? '2'
+            : undefined,
+    } as any;
+    const service = new TeamCandidateRankingService(prisma, aiClient, config);
+
+    // 1. Trigger cooldown (latest run 5s ago)
+    client.team.findUnique.mockResolvedValueOnce(makeTeamFixture());
+    client.aICandidateRankingRun.findFirst.mockResolvedValueOnce({
+      id: 10,
+      createdAt: new Date(Date.now() - 5_000),
+    });
+    await expect(service.rankPendingCandidates(50, captainActor)).rejects.toThrow(
+      TooManyRequestsException,
+    );
+
+    // 2. Trigger max candidate limit (3 pending requests > max 2)
+    client.team.findUnique.mockResolvedValueOnce(makeTeamFixture());
+    client.aICandidateRankingRun.findFirst.mockResolvedValueOnce(null);
+    client.teamJoinRequest.findMany.mockResolvedValueOnce([
+      { id: 1, userId: 10, message: null, status: TeamJoinRequestStatus.PENDING, createdAt: new Date(), user: { id: 10, name: 'A' } },
+      { id: 2, userId: 11, message: null, status: TeamJoinRequestStatus.PENDING, createdAt: new Date(), user: { id: 11, name: 'B' } },
+      { id: 3, userId: 12, message: null, status: TeamJoinRequestStatus.PENDING, createdAt: new Date(), user: { id: 12, name: 'C' } },
+    ]);
+    await expect(service.rankPendingCandidates(50, captainActor)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(aiClient.executeTask).not.toHaveBeenCalled();
+  });
+
+  it('lists and retrieves historical runs for captain with live joinRequestStatus and accurate isStale reasons', async () => {
+    const { prisma, client } = makePrismaMock();
+    const aiClient = { executeTask: jest.fn() } as any;
+    const service = new TeamCandidateRankingService(prisma, aiClient);
+
+    const runCreatedAt = new Date('2026-12-08T10:00:00.000Z');
+    const mockRun = {
+      id: 901,
+      teamId: 50,
+      requestId: 'req-901',
+      contractVersion: '1.0',
+      provider: 'groq',
+      modelName: 'llama-3.3-70b-versatile',
+      summary: 'Người chơi 2 phù hợp nhất.',
+      metadata: {
+        evaluationMode: 'HYBRID_LLM',
+        missingProfileCount: 0,
+        durationMs: 1200,
+        fallbackUsed: true,
+        primaryProvider: 'gemini',
+      },
+      input: { team: { currentMemberCount: 1 } }, // snapshot had 1 member, live team has 2 -> ROSTER_CHANGED
+      createdAt: runCreatedAt,
+      items: [
+        {
+          joinRequestId: 301,
+          candidateId: 10,
+          rank: 1,
+          score: 82.5,
+          confidence: 0.88,
+          preferredRatingSource: 'SYSTEM_RATING',
+          reason: 'Phù hợp tốt.',
+          analysis: {
+            confidenceLevel: 'HIGH',
+            eligibilityStatus: 'ELIGIBLE',
+            profileActionNotice: null,
+            strengths: ['Ổn định'],
+            risks: [],
+            ratingAssessment: { verifiedMatchCount: 10 },
+            componentBreakdown: { effectiveSkillSignal: 75 },
+          },
+          candidate: { id: 10, name: 'Người chơi 2' },
+          joinRequest: {
+            status: TeamJoinRequestStatus.ACCEPTED, // changed from PENDING -> PENDING_REQUESTS_CHANGED
+            message: 'xin vào đội',
+            createdAt: new Date('2026-12-08T09:00:00.000Z'),
+          },
+        },
+      ],
+    };
+
+    // Non-captain blocked from viewing history
+    client.team.findUnique.mockResolvedValueOnce(makeTeamFixture({ captainId: 999 }));
+    await expect(
+      service.listRankingRuns(50, captainActor, { page: 1, limit: 10 }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Cross-team runId returns 404
+    client.team.findUnique.mockResolvedValueOnce(makeTeamFixture());
+    client.aICandidateRankingRun.findFirst.mockResolvedValueOnce(null);
+    client.teamJoinRequest.findMany.mockResolvedValueOnce([]);
+    await expect(
+      service.getRankingRunById(50, 9999, captainActor),
+    ).rejects.toThrow(NotFoundException);
+
+    // Live run detail detects all 4 stale reasons when team is PENDING, roster changed, request accepted, profile updated
+    client.team.findUnique.mockResolvedValueOnce(
+      makeTeamFixture({ status: TeamStatus.PENDING }),
+    );
+    client.aICandidateRankingRun.findFirst.mockResolvedValueOnce(mockRun);
+    client.teamJoinRequest.findMany.mockResolvedValueOnce([]);
+    client.playerRating.findMany.mockResolvedValueOnce([
+      {
+        userId: 10,
+        updatedAt: new Date('2026-12-08T11:00:00.000Z'), // newer than runCreatedAt -> PROFILES_UPDATED
+        gameRatingUpdatedAt: new Date('2026-12-08T11:00:00.000Z'),
+        systemRatingUpdatedAt: null,
+      },
+    ]);
+
+    const detail = await service.getRankingRunById(50, 901, captainActor);
+    expect(detail.runId).toBe(901);
+    expect(detail.isStale).toBe(true);
+    expect(detail.staleReasons).toEqual([
+      'TEAM_STATUS_CHANGED',
+      'ROSTER_CHANGED',
+      'PENDING_REQUESTS_CHANGED',
+      'PROFILES_UPDATED',
+    ]);
+    expect(detail.execution.fallbackUsed).toBe(true);
+    expect(detail.execution.primaryProvider).toBe('gemini');
+    expect(detail.items[0].joinRequestStatus).toBe(TeamJoinRequestStatus.ACCEPTED);
+    expect(detail.items[0].candidate).toEqual({ id: 10, name: 'Người chơi 2' });
   });
 });

@@ -37,6 +37,7 @@ export class AiInternalController {
   @Get('health')
   health(): AiServiceHealth {
     const taskCount = this.tasks.list().length;
+    const fallbackProvider = this.aiProvider?.fallbackProviderName ?? null;
     return {
       service: 'gametour-ai-service',
       status: 'ok',
@@ -45,6 +46,8 @@ export class AiInternalController {
       diagnosticsEnabled: this.diagnosticsEnabled(),
       provider: this.aiProvider?.name ?? 'unconfigured',
       providerConfigured: Boolean(this.aiProvider?.isConfigured()),
+      fallbackProvider,
+      fallbackConfigured: Boolean(fallbackProvider),
     };
   }
 
@@ -94,6 +97,12 @@ export class AiInternalController {
         model: executionMeta.model ?? null,
         durationMs: Date.now() - startedAt,
         ...(executionMeta.usage ? { usage: executionMeta.usage } : {}),
+        ...(executionMeta.fallbackUsed !== undefined
+          ? { fallbackUsed: executionMeta.fallbackUsed }
+          : {}),
+        ...(executionMeta.primaryProvider
+          ? { primaryProvider: executionMeta.primaryProvider }
+          : {}),
       },
     };
   }

@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { AiProvider, UnconfiguredAiProvider } from '../core/ai-provider.port';
+import { FallbackAiProvider } from './fallback.provider';
 import { GeminiAiProvider } from './gemini.provider';
 import { OpenAiCompatibleAiProvider } from './openai-compatible.provider';
 
@@ -32,34 +33,49 @@ function readNumber(
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-export function createAiProvider(config: ConfigService): AiProvider {
-  const providerRaw = (config.get<string>('AI_PROVIDER', 'none') || 'none')
+interface SingleProviderKeys {
+  providerKey: string;
+  apiKeyKey: string;
+  modelKey: string;
+  baseUrlKey: string;
+  jsonModeKey: string;
+}
+
+function buildSingleProvider(
+  config: ConfigService,
+  keys: SingleProviderKeys,
+  shared: {
+    timeoutMs: number;
+    defaultTemperature: number;
+    defaultMaxTokens: number;
+  },
+): AiProvider | null {
+  const providerRaw = (config.get<string>(keys.providerKey, 'none') || 'none')
     .trim()
     .toLowerCase();
 
   if (!providerRaw || providerRaw === 'none' || providerRaw === 'unconfigured') {
-    return new UnconfiguredAiProvider();
+    return null;
   }
 
-  const apiKey = config.get<string>('AI_API_KEY')?.trim() || '';
-  const model = config.get<string>('AI_MODEL')?.trim() || '';
-  const timeoutMs = readNumber(config, 'AI_PROVIDER_TIMEOUT_MS', 20000);
-  const defaultTemperature = readNumber(config, 'AI_PROVIDER_TEMPERATURE', 0.2);
-  const defaultMaxTokens = readNumber(config, 'AI_PROVIDER_MAX_TOKENS', 2048);
+  const apiKey = config.get<string>(keys.apiKeyKey)?.trim() || '';
+  const model = config.get<string>(keys.modelKey)?.trim() || '';
+  const configuredBaseUrl =
+    config.get<string>(keys.baseUrlKey)?.trim() || '';
   const useJsonMode =
-    (config.get<string>('AI_PROVIDER_JSON_MODE', 'true') || 'true')
+    (config.get<string>(keys.jsonModeKey, 'true') || 'true')
       .trim()
       .toLowerCase() !== 'false';
-  const configuredBaseUrl =
-    config.get<string>('AI_PROVIDER_BASE_URL')?.trim() || '';
 
   if (!apiKey) {
     throw new Error(
-      `AI_API_KEY is required when AI_PROVIDER=${providerRaw}.`,
+      `${keys.apiKeyKey} is required when ${keys.providerKey}=${providerRaw}.`,
     );
   }
   if (!model) {
-    throw new Error(`AI_MODEL is required when AI_PROVIDER=${providerRaw}.`);
+    throw new Error(
+      `${keys.modelKey} is required when ${keys.providerKey}=${providerRaw}.`,
+    );
   }
 
   if (providerRaw === 'gemini') {
@@ -67,9 +83,9 @@ export function createAiProvider(config: ConfigService): AiProvider {
       baseUrl: configuredBaseUrl || DEFAULT_BASE_URLS.gemini,
       apiKey,
       model,
-      timeoutMs,
-      defaultTemperature,
-      defaultMaxTokens,
+      timeoutMs: shared.timeoutMs,
+      defaultTemperature: shared.defaultTemperature,
+      defaultMaxTokens: shared.defaultMaxTokens,
     });
   }
 
@@ -85,7 +101,7 @@ export function createAiProvider(config: ConfigService): AiProvider {
         : DEFAULT_BASE_URLS[providerRaw]);
     if (!baseUrl) {
       throw new Error(
-        'AI_PROVIDER_BASE_URL is required when AI_PROVIDER=openai-compatible.',
+        `${keys.baseUrlKey} is required when ${keys.providerKey}=openai-compatible.`,
       );
     }
 
@@ -104,15 +120,57 @@ export function createAiProvider(config: ConfigService): AiProvider {
       baseUrl,
       apiKey,
       model,
-      timeoutMs,
-      defaultTemperature,
-      defaultMaxTokens,
+      timeoutMs: shared.timeoutMs,
+      defaultTemperature: shared.defaultTemperature,
+      defaultMaxTokens: shared.defaultMaxTokens,
       useJsonMode,
       extraHeaders,
     });
   }
 
   throw new Error(
-    `Unsupported AI_PROVIDER "${providerRaw}". Supported values: none, groq, openrouter, openai-compatible, gemini.`,
+    `Unsupported ${keys.providerKey} "${providerRaw}". Supported values: none, groq, openrouter, openai-compatible, gemini.`,
   );
+}
+
+export function createAiProvider(config: ConfigService): AiProvider {
+  const shared = {
+    timeoutMs: readNumber(config, 'AI_PROVIDER_TIMEOUT_MS', 20000),
+    defaultTemperature: readNumber(config, 'AI_PROVIDER_TEMPERATURE', 0.2),
+    defaultMaxTokens: readNumber(config, 'AI_PROVIDER_MAX_TOKENS', 2048),
+  };
+
+  const primary = buildSingleProvider(
+    config,
+    {
+      providerKey: 'AI_PROVIDER',
+      apiKeyKey: 'AI_API_KEY',
+      modelKey: 'AI_MODEL',
+      baseUrlKey: 'AI_PROVIDER_BASE_URL',
+      jsonModeKey: 'AI_PROVIDER_JSON_MODE',
+    },
+    shared,
+  );
+
+  if (!primary) {
+    return new UnconfiguredAiProvider();
+  }
+
+  const fallback = buildSingleProvider(
+    config,
+    {
+      providerKey: 'AI_FALLBACK_PROVIDER',
+      apiKeyKey: 'AI_FALLBACK_API_KEY',
+      modelKey: 'AI_FALLBACK_MODEL',
+      baseUrlKey: 'AI_FALLBACK_BASE_URL',
+      jsonModeKey: 'AI_FALLBACK_JSON_MODE',
+    },
+    shared,
+  );
+
+  if (fallback) {
+    return new FallbackAiProvider(primary, fallback);
+  }
+
+  return primary;
 }

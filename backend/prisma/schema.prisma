@@ -566,6 +566,8 @@ model AICandidateRankingRun {
   contractVersion String?  @db.VarChar(30)
   provider        String?  @db.VarChar(60)
   modelName       String?  @db.VarChar(100)
+  summary         String?  @db.Text
+  metadata        Json?
   input           Json?
   createdAt       DateTime @default(now())
 

@@ -20,12 +20,15 @@ export interface AiCompletionResponse<T = unknown> {
     inputTokens?: number;
     outputTokens?: number;
   };
+  fallbackUsed?: boolean;
+  primaryProvider?: string;
 }
 
 /** Provider boundary. Concrete external APIs can be added without changing task contracts. */
 export interface AiProvider {
   readonly name: string;
   readonly model: string | null;
+  readonly fallbackProviderName?: string | null;
   isConfigured(): boolean;
   complete<T = unknown>(request: AiCompletionRequest): Promise<AiCompletionResponse<T>>;
 }

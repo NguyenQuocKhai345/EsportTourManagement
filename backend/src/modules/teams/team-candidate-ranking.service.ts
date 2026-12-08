@@ -1,4 +1,5 @@
-import { BadGatewayException, Injectable } from '@nestjs/common';
+import { BadGatewayException, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import {
   AI001_CONTRACT_VERSION,
@@ -14,6 +15,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  TooManyRequestsException,
 } from '../../format-response/errors/error';
 import {
   ParticipationType,
@@ -24,9 +26,19 @@ import {
   UserStatus,
 } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
+import { CandidateRankingListQueryDto } from './dto/candidate-ranking.dto';
 
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PHONE_PATTERN = /(?:\+?\d[\d\s().-]{7,}\d)/g;
+
+const DEFAULT_COOLDOWN_SECONDS = 30;
+const DEFAULT_MAX_CANDIDATES = 25;
+
+export type Ai001StaleReason =
+  | 'TEAM_STATUS_CHANGED'
+  | 'ROSTER_CHANGED'
+  | 'PENDING_REQUESTS_CHANGED'
+  | 'PROFILES_UPDATED';
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -36,6 +48,18 @@ function average(values: number[]): number | null {
   if (values.length === 0) return null;
   const sum = values.reduce((acc, item) => acc + item, 0);
   return round2(sum / values.length);
+}
+
+function parseNonNegativeInt(
+  raw: string | number | undefined | null,
+  fallback: number,
+): number {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return Math.floor(parsed);
 }
 
 /**
@@ -70,22 +94,80 @@ export function humanizeSummaryWithCandidateNames(
   return result;
 }
 
+function setsEqual(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((id) => setA.has(id));
+}
+
+function computeRunStaleState(params: {
+  runCreatedAt: Date;
+  runInput: any;
+  runItems: Array<{
+    joinRequestId: number;
+    candidateId: number;
+    joinRequest?: { status: TeamJoinRequestStatus } | null;
+  }>;
+  liveTeamStatus: TeamStatus;
+  liveMemberCount: number;
+  livePendingRequestIds: number[];
+  liveProfileTimestampByUserId: Map<number, number>;
+}): { isStale: boolean; staleReasons: Ai001StaleReason[] } {
+  const staleReasons: Ai001StaleReason[] = [];
+
+  if (params.liveTeamStatus !== TeamStatus.DRAFT) {
+    staleReasons.push('TEAM_STATUS_CHANGED');
+  }
+
+  const snapshotMemberCount = params.runInput?.team?.currentMemberCount;
+  if (
+    typeof snapshotMemberCount === 'number' &&
+    snapshotMemberCount !== params.liveMemberCount
+  ) {
+    staleReasons.push('ROSTER_CHANGED');
+  }
+
+  const runJoinRequestIds = params.runItems.map((item) => item.joinRequestId);
+  const anyNonPending = params.runItems.some(
+    (item) =>
+      item.joinRequest &&
+      item.joinRequest.status !== TeamJoinRequestStatus.PENDING,
+  );
+  if (
+    anyNonPending ||
+    !setsEqual(runJoinRequestIds, params.livePendingRequestIds)
+  ) {
+    staleReasons.push('PENDING_REQUESTS_CHANGED');
+  }
+
+  const runTimeMs = params.runCreatedAt.getTime();
+  const anyProfileUpdated = params.runItems.some((item) => {
+    const latestTs = params.liveProfileTimestampByUserId.get(item.candidateId);
+    return latestTs !== undefined && latestTs > runTimeMs;
+  });
+  if (anyProfileUpdated) {
+    staleReasons.push('PROFILES_UPDATED');
+  }
+
+  return {
+    isStale: staleReasons.length > 0,
+    staleReasons,
+  };
+}
+
 @Injectable()
 export class TeamCandidateRankingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiServiceClient: AiServiceClient,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async rankPendingCandidates(
     teamId: number,
     actor: { id: number; role: Role; status: UserStatus },
   ) {
-    if (actor.role !== Role.PLAYER || actor.status !== UserStatus.ACTIVE) {
-      throw new ForbiddenException(
-        'Chỉ người chơi đang hoạt động mới có thể yêu cầu xếp hạng ứng viên.',
-      );
-    }
+    this.assertActivePlayer(actor);
 
     const team = await this.prisma.client.team.findUnique({
       where: { id: teamId },
@@ -167,6 +249,31 @@ export class TeamCandidateRankingService {
       );
     }
 
+    // Cooldown check (per team, backed by PostgreSQL without requiring Redis)
+    const cooldownSeconds = this.getCooldownSeconds();
+    if (
+      cooldownSeconds > 0 &&
+      typeof this.prisma.client.aICandidateRankingRun?.findFirst === 'function'
+    ) {
+      const latestRun = await this.prisma.client.aICandidateRankingRun.findFirst(
+        {
+          where: { teamId },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { id: true, createdAt: true },
+        },
+      );
+      if (latestRun) {
+        const elapsedMs = Date.now() - latestRun.createdAt.getTime();
+        const cooldownMs = cooldownSeconds * 1000;
+        if (elapsedMs >= 0 && elapsedMs < cooldownMs) {
+          const remainingSeconds = Math.ceil((cooldownMs - elapsedMs) / 1000);
+          throw new TooManyRequestsException(
+            `Vui lòng đợi ${remainingSeconds} giây trước khi chạy lại AI xếp hạng ứng viên cho đội này.`,
+          );
+        }
+      }
+    }
+
     const pendingRequests = await this.prisma.client.teamJoinRequest.findMany({
       where: {
         teamId,
@@ -188,6 +295,13 @@ export class TeamCandidateRankingService {
     if (pendingRequests.length === 0) {
       throw new BadRequestException(
         'Đội hiện không có yêu cầu tham gia nào đang chờ xử lý để xếp hạng.',
+      );
+    }
+
+    const maxCandidates = this.getMaxCandidates();
+    if (pendingRequests.length > maxCandidates) {
+      throw new BadRequestException(
+        `Đội hiện có ${pendingRequests.length} yêu cầu đang chờ, vượt quá giới hạn ${maxCandidates} ứng viên mỗi lần chạy AI001. Vui lòng xử lý bớt yêu cầu trước khi chạy lại.`,
       );
     }
 
@@ -239,7 +353,6 @@ export class TeamCandidateRankingService {
       ratings.map((rating) => [rating.userId, rating]),
     );
 
-    // Build roster summary from current active members (strictly aggregate stats, no PII)
     const memberRatings = memberUserIds
       .map((userId) => ratingByUserId.get(userId))
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
@@ -379,8 +492,32 @@ export class TeamCandidateRankingService {
       (a, b) => a.rank - b.rank,
     );
 
+    const candidateDisplayList = pendingRequests.map((req) => ({
+      joinRequestId: req.id,
+      name: req.user.name,
+    }));
+    const humanizedSummary = humanizeSummaryWithCandidateNames(
+      validatedResult.summary,
+      candidateDisplayList,
+    );
+
+    const runMetadata = {
+      evaluationMode: validatedResult.evaluationMode,
+      missingProfileCount: validatedResult.missingProfileCount,
+      durationMs: taskResponse.execution.durationMs,
+      ...(taskResponse.execution.usage
+        ? { usage: taskResponse.execution.usage }
+        : {}),
+      ...(taskResponse.execution.fallbackUsed !== undefined
+        ? { fallbackUsed: taskResponse.execution.fallbackUsed }
+        : {}),
+      ...(taskResponse.execution.primaryProvider
+        ? { primaryProvider: taskResponse.execution.primaryProvider }
+        : {}),
+    };
+
     const savedRun = await this.prisma.client.$transaction(async (tx: any) => {
-      const run = await tx.aICandidateRankingRun.create({
+      return tx.aICandidateRankingRun.create({
         data: {
           teamId: team.id,
           requestedById: actor.id,
@@ -388,6 +525,8 @@ export class TeamCandidateRankingService {
           contractVersion: taskResponse.contractVersion,
           provider: taskResponse.execution.provider,
           modelName: taskResponse.execution.model,
+          summary: humanizedSummary,
+          metadata: runMetadata as any,
           input: aiInput as any,
           items: {
             create: sortedRanked.map((item) => {
@@ -423,17 +562,7 @@ export class TeamCandidateRankingService {
           createdAt: true,
         },
       });
-      return run;
     });
-
-    const candidateDisplayList = pendingRequests.map((req) => ({
-      joinRequestId: req.id,
-      name: req.user.name,
-    }));
-    const humanizedSummary = humanizeSummaryWithCandidateNames(
-      validatedResult.summary,
-      candidateDisplayList,
-    );
 
     return {
       runId: savedRun.id,
@@ -480,5 +609,360 @@ export class TeamCandidateRankingService {
         };
       }),
     };
+  }
+
+  async listRankingRuns(
+    teamId: number,
+    actor: { id: number; role: Role; status: UserStatus },
+    query: CandidateRankingListQueryDto,
+  ) {
+    this.assertActivePlayer(actor);
+    const team = await this.getTeamForCaptainHistory(teamId, actor.id);
+
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+
+    const [runs, total, livePendingRequests] =
+      await this.prisma.client.$transaction([
+        this.prisma.client.aICandidateRankingRun.findMany({
+          where: { teamId },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip: (page - 1) * limit,
+          take: limit,
+          select: {
+            id: true,
+            requestId: true,
+            contractVersion: true,
+            provider: true,
+            modelName: true,
+            summary: true,
+            metadata: true,
+            input: true,
+            createdAt: true,
+            items: {
+              select: {
+                joinRequestId: true,
+                candidateId: true,
+                joinRequest: { select: { status: true } },
+              },
+            },
+          },
+        }),
+        this.prisma.client.aICandidateRankingRun.count({ where: { teamId } }),
+        this.prisma.client.teamJoinRequest.findMany({
+          where: { teamId, status: TeamJoinRequestStatus.PENDING },
+          select: { id: true },
+        }),
+      ]);
+
+    const candidateIds: number[] = Array.from(
+      new Set<number>(
+        runs.flatMap((run: any) =>
+          run.items.map((item: any) => Number(item.candidateId)),
+        ),
+      ),
+    );
+    const liveProfileTimestampByUserId = await this.getProfileTimestampsMap(
+      team.category.game.id,
+      candidateIds,
+    );
+    const livePendingIds = livePendingRequests.map((r: any) => r.id);
+
+    return {
+      items: runs.map((run: any) => {
+        const meta = (run.metadata ?? {}) as Record<string, any>;
+        const stale = computeRunStaleState({
+          runCreatedAt: run.createdAt,
+          runInput: run.input,
+          runItems: run.items,
+          liveTeamStatus: team.status,
+          liveMemberCount: team.members.length,
+          livePendingRequestIds: livePendingIds,
+          liveProfileTimestampByUserId,
+        });
+
+        return {
+          runId: run.id,
+          requestId: run.requestId,
+          contractVersion: run.contractVersion,
+          provider: run.provider,
+          modelName: run.modelName,
+          evaluationMode:
+            meta.evaluationMode ??
+            (run.provider === 'rule-based-baseline'
+              ? 'RULE_BASED_BASELINE'
+              : 'HYBRID_LLM'),
+          summary: run.summary ?? null,
+          candidateCount: run.items.length,
+          missingProfileCount:
+            typeof meta.missingProfileCount === 'number'
+              ? meta.missingProfileCount
+              : null,
+          durationMs:
+            typeof meta.durationMs === 'number' ? meta.durationMs : null,
+          usage: meta.usage ?? null,
+          fallbackUsed: Boolean(meta.fallbackUsed),
+          primaryProvider: meta.primaryProvider ?? null,
+          isStale: stale.isStale,
+          staleReasons: stale.staleReasons,
+          createdAt: run.createdAt,
+        };
+      }),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async getRankingRunById(
+    teamId: number,
+    runId: number,
+    actor: { id: number; role: Role; status: UserStatus },
+  ) {
+    this.assertActivePlayer(actor);
+    const team = await this.getTeamForCaptainHistory(teamId, actor.id);
+
+    const [run, livePendingRequests] = await this.prisma.client.$transaction([
+      this.prisma.client.aICandidateRankingRun.findFirst({
+        where: { id: runId, teamId },
+        select: {
+          id: true,
+          teamId: true,
+          requestId: true,
+          contractVersion: true,
+          provider: true,
+          modelName: true,
+          summary: true,
+          metadata: true,
+          input: true,
+          createdAt: true,
+          items: {
+            orderBy: { rank: 'asc' },
+            select: {
+              joinRequestId: true,
+              candidateId: true,
+              rank: true,
+              score: true,
+              confidence: true,
+              preferredRatingSource: true,
+              reason: true,
+              analysis: true,
+              candidate: { select: { id: true, name: true } },
+              joinRequest: {
+                select: {
+                  status: true,
+                  message: true,
+                  createdAt: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.client.teamJoinRequest.findMany({
+        where: { teamId, status: TeamJoinRequestStatus.PENDING },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!run) {
+      throw new NotFoundException('Không tìm thấy lịch sử xếp hạng ứng viên.');
+    }
+
+    const candidateIds = run.items.map((item: any) => item.candidateId);
+    const liveProfileTimestampByUserId = await this.getProfileTimestampsMap(
+      team.category.game.id,
+      candidateIds,
+    );
+    const livePendingIds = livePendingRequests.map((r: any) => r.id);
+
+    const stale = computeRunStaleState({
+      runCreatedAt: run.createdAt,
+      runInput: run.input,
+      runItems: run.items,
+      liveTeamStatus: team.status,
+      liveMemberCount: team.members.length,
+      livePendingRequestIds: livePendingIds,
+      liveProfileTimestampByUserId,
+    });
+
+    const meta = (run.metadata ?? {}) as Record<string, any>;
+
+    return {
+      runId: run.id,
+      requestId: run.requestId,
+      teamId: team.id,
+      game: {
+        id: team.category.game.id,
+        name: team.category.game.name,
+        slug: team.category.game.slug,
+      },
+      category: {
+        id: team.category.id,
+        name: team.category.name,
+        minPlayers: team.category.minPlayers,
+        maxPlayers: team.category.maxPlayers,
+        rankMin: team.category.rankMin,
+        rankMax: team.category.rankMax,
+      },
+      summary: run.summary ?? null,
+      missingProfileCount:
+        typeof meta.missingProfileCount === 'number'
+          ? meta.missingProfileCount
+          : run.items.filter(
+              (item: any) => item.preferredRatingSource === 'INSUFFICIENT_DATA',
+            ).length,
+      evaluationMode:
+        meta.evaluationMode ??
+        (run.provider === 'rule-based-baseline'
+          ? 'RULE_BASED_BASELINE'
+          : 'HYBRID_LLM'),
+      execution: {
+        service: 'gametour-ai-service',
+        provider: run.provider,
+        model: run.modelName,
+        durationMs: typeof meta.durationMs === 'number' ? meta.durationMs : null,
+        ...(meta.usage ? { usage: meta.usage } : {}),
+        ...(meta.fallbackUsed !== undefined
+          ? { fallbackUsed: Boolean(meta.fallbackUsed) }
+          : {}),
+        ...(meta.primaryProvider
+          ? { primaryProvider: meta.primaryProvider }
+          : {}),
+      },
+      isStale: stale.isStale,
+      staleReasons: stale.staleReasons,
+      createdAt: run.createdAt,
+      items: run.items.map((item: any) => {
+        const analysis = (item.analysis ?? {}) as Record<string, any>;
+        return {
+          joinRequestId: item.joinRequestId,
+          candidate: item.candidate,
+          joinRequestStatus: item.joinRequest?.status ?? null,
+          requestedAt: item.joinRequest?.createdAt ?? null,
+          message: item.joinRequest?.message ?? null,
+          rank: item.rank,
+          score: item.score,
+          confidence: item.confidence,
+          confidenceLevel: analysis.confidenceLevel ?? null,
+          preferredRatingSource: item.preferredRatingSource,
+          eligibilityStatus: analysis.eligibilityStatus ?? null,
+          profileActionNotice: analysis.profileActionNotice ?? null,
+          reason: item.reason,
+          strengths: Array.isArray(analysis.strengths)
+            ? analysis.strengths
+            : [],
+          risks: Array.isArray(analysis.risks) ? analysis.risks : [],
+          ratingAssessment: analysis.ratingAssessment ?? null,
+          componentBreakdown: analysis.componentBreakdown ?? null,
+        };
+      }),
+    };
+  }
+
+  private assertActivePlayer(actor: { role: Role; status: UserStatus }) {
+    if (actor.role !== Role.PLAYER || actor.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException(
+        'Chỉ người chơi đang hoạt động mới có thể sử dụng xếp hạng ứng viên.',
+      );
+    }
+  }
+
+  private async getTeamForCaptainHistory(teamId: number, actorId: number) {
+    const team = await this.prisma.client.team.findUnique({
+      where: { id: teamId },
+      select: {
+        id: true,
+        status: true,
+        captainId: true,
+        category: {
+          select: {
+            id: true,
+            name: true,
+            minPlayers: true,
+            maxPlayers: true,
+            game: {
+              select: { id: true, name: true, slug: true },
+            },
+            rankMin: {
+              select: {
+                id: true,
+                name: true,
+                tier: true,
+                sortOrder: true,
+                rankScore: true,
+              },
+            },
+            rankMax: {
+              select: {
+                id: true,
+                name: true,
+                tier: true,
+                sortOrder: true,
+                rankScore: true,
+              },
+            },
+          },
+        },
+        members: {
+          where: { leftAt: null },
+          select: { userId: true },
+        },
+      },
+    });
+    if (!team) {
+      throw new NotFoundException('Không tìm thấy đội.');
+    }
+    if (team.captainId !== actorId) {
+      throw new ForbiddenException(
+        'Chỉ captain của đội mới có thể xem lịch sử xếp hạng ứng viên.',
+      );
+    }
+    return team;
+  }
+
+  private async getProfileTimestampsMap(
+    gameId: number,
+    userIds: number[],
+  ): Promise<Map<number, number>> {
+    const map = new Map<number, number>();
+    if (userIds.length === 0) return map;
+
+    const rows = await this.prisma.client.playerRating.findMany({
+      where: { gameId, userId: { in: userIds } },
+      select: {
+        userId: true,
+        updatedAt: true,
+        gameRatingUpdatedAt: true,
+        systemRatingUpdatedAt: true,
+      },
+    });
+
+    for (const row of rows) {
+      const timestamps = [
+        row.updatedAt?.getTime(),
+        row.gameRatingUpdatedAt?.getTime(),
+        row.systemRatingUpdatedAt?.getTime(),
+      ].filter((value): value is number => typeof value === 'number');
+      if (timestamps.length > 0) {
+        map.set(row.userId, Math.max(...timestamps));
+      }
+    }
+    return map;
+  }
+
+  private getCooldownSeconds(): number {
+    return parseNonNegativeInt(
+      this.config?.get<string>('AI001_COOLDOWN_SECONDS'),
+      DEFAULT_COOLDOWN_SECONDS,
+    );
+  }
+
+  private getMaxCandidates(): number {
+    const parsed = parseNonNegativeInt(
+      this.config?.get<string>('AI001_MAX_CANDIDATES'),
+      DEFAULT_MAX_CANDIDATES,
+    );
+    return parsed > 0 ? parsed : DEFAULT_MAX_CANDIDATES;
   }
 }
