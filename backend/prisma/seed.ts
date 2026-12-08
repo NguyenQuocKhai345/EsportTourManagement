@@ -3,6 +3,7 @@ import * as argon2 from 'argon2';
 import { createHash } from 'crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
+import { seedDemoPlayerProfiles } from './seed-player-profiles';
 
 const DEMO_ID = 900_000;
 const id = (value: number) => DEMO_ID + value;
@@ -1223,7 +1224,7 @@ async function main() {
               id: id(3201),
               userId: id(3),
               gameId: id(301),
-              rating: 1560.5,
+              legacyRating: 1560.5,
               initialRank: 'Diamond II',
               yearsPlaying: 4,
               matchesPlayed: 850,
@@ -1235,7 +1236,7 @@ async function main() {
               id: id(3202),
               userId: id(5),
               gameId: id(301),
-              rating: 1492.25,
+              legacyRating: 1492.25,
               initialRank: 'Diamond III',
               yearsPlaying: 3,
               matchesPlayed: 620,
@@ -1247,7 +1248,7 @@ async function main() {
               id: id(3203),
               userId: id(11),
               gameId: id(302),
-              rating: 1210,
+              legacyRating: 1210,
               initialRank: 'Platinum I',
               yearsPlaying: 2,
               matchesPlayed: 300,
@@ -1268,6 +1269,7 @@ async function main() {
               previousRating: 1542,
               newRating: 1560.5,
               source: 'MATCH_RESULT',
+              ratingScaleVersion: 0,
               reason: 'Thắng trận vòng bảng.',
               createdAt: at('2026-10-10T17:00:00.000Z'),
             },
@@ -1471,6 +1473,8 @@ async function main() {
       },
       { maxWait: 10_000, timeout: 60_000 },
     );
+
+    await seedDemoPlayerProfiles(prisma);
 
     console.info('Demo seed completed. Demo account password: Demo@123456');
     console.info('Demo account emails use the @etm.demo domain.');

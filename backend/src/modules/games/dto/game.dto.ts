@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ParticipationType } from '../../../generated/prisma/enums';
+import {
+  IsBoolean,
+  IsDate,
+  IsEnum,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateGameDto {
   @ApiProperty({ maxLength: 100 })
@@ -12,10 +21,20 @@ export class CreateGameDto {
   @MaxLength(120)
   slug: string;
 
+  @ApiProperty({ enum: ParticipationType })
+  @IsEnum(ParticipationType)
+  participationType: ParticipationType;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   description?: string;
+
+  @ApiPropertyOptional({ type: String, format: 'date', example: '2020-06-02' })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  releaseDate?: Date | null;
 }
 
 export class UpdateGameDto {
@@ -31,6 +50,11 @@ export class UpdateGameDto {
   @MaxLength(120)
   slug?: string;
 
+  @ApiPropertyOptional({ enum: ParticipationType })
+  @IsOptional()
+  @IsEnum(ParticipationType)
+  participationType?: ParticipationType;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -40,4 +64,10 @@ export class UpdateGameDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ type: String, format: 'date', example: '2020-06-02' })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  releaseDate?: Date | null;
 }

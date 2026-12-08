@@ -55,6 +55,20 @@ export class CreateCategoryDto {
   @Max(2147483647)
   maxTeams: number;
 
+  @ApiPropertyOptional({ minimum: 1, nullable: true })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankMinId?: number | null;
+
+  @ApiPropertyOptional({ minimum: 1, nullable: true })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankMaxId?: number | null;
+
   @ApiPropertyOptional({
     type: [String],
     description: 'Danh sách điều kiện tham gia dạng văn bản',
@@ -114,6 +128,20 @@ export class UpdateCategoryDto {
   @Min(1)
   @Max(2147483647)
   maxTeams?: number;
+
+  @ApiPropertyOptional({ minimum: 1, nullable: true })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankMinId?: number | null;
+
+  @ApiPropertyOptional({ minimum: 1, nullable: true })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rankMaxId?: number | null;
 
   @ApiPropertyOptional({
     type: [String],

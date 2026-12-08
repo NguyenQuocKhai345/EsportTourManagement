@@ -18,16 +18,19 @@ Base path `/api/v1/tournaments/:tournamentId/categories`:
 
 ## Bảng và cấu hình
 
-- `Category`: tournamentId, gameId, name, description, `participationType`, `minPlayers`, `maxPlayers`, `maxTeams`, eligibilityNotes.
+- `Category`: tournamentId, gameId, name, description, `participationType`, `rankMinId`, `rankMaxId`, `minPlayers`, `maxPlayers`, `maxTeams`, eligibilityNotes.
 - `CategoryEligibilityRule`: tiêu chí mô tả có required/sort order.
+- `rankMinId`/`rankMaxId` trỏ tới `GameRank`; hai rank phải cùng tồn tại, active, thuộc game đã chọn và rank min không cao hơn rank max. Khi tạo/cập nhật, loại hình phải khớp `Game.participationType`.
+
+`POST` và `PATCH` nhận `rankMinId` cùng `rankMaxId` (cả hai tùy chọn). Phải gửi cả cặp hoặc bỏ cả cặp; khi cập nhật có thể gửi `null` cho cả hai để xóa giới hạn. GET category trả thêm object `rankMin`/`rankMax` và game. Danh sách rank lựa chọn lấy từ `GET /api/v1/games` hoặc `GET /api/v1/games/:id`.
 - `RuleDocument`: luật theo tournament, tùy chọn category; chunks ở `RuleChunk` dùng cho RAG sau này.
 
 Category name unique trong một tournament. Game phải tồn tại/active theo nghiệp vụ. `TEAM`/`SOLO` cùng dùng Team model: SOLO có đúng một member/captain. Size validation cần giữ cấu hình hợp lệ; tham chiếu schema và `validateSize` trong service để biết các ràng buộc thực tế.
 
 ## Lifecycle và quyền
 
-Category lifecycle phụ thuộc Tournament; category không có status riêng. Thao tác ghi chỉ khi tournament của BTC còn cho phép chỉnh sửa. Đọc category xác minh tournamentId/categoryId khớp nhau. Không kiểm tra eligibility tự động trong Team create nếu nghiệp vụ hiện mới lưu các rule dạng mô tả.
+Category lifecycle phụ thuộc Tournament; category không có status riêng. Thao tác ghi chỉ khi tournament của BTC còn cho phép chỉnh sửa. Đọc category xác minh tournamentId/categoryId khớp nhau. Thay đổi rank bounds bị chặn sau khi category có team. Các eligibility rule tự do vẫn chỉ là mô tả.
 
 ## Ranh giới
 
-Category sở hữu game, participation type và roster/team limits; Team service dùng chúng khi tạo/quản lý roster. Cập nhật category có thể ảnh hưởng Team, cần xem quan hệ và trạng thái tournament trước khi thêm rule mới.
+Category sở hữu game, participation type, roster/team limits và rank bounds. Registration yêu cầu profile active cho game tương ứng của mọi thành viên; khi có rank bounds, rank hiện tại phải nằm trong khoảng. Thay đổi category vẫn phụ thuộc trạng thái tournament và team hiện có.

@@ -32,6 +32,12 @@ export class ConflictException extends AppException {
   }
 }
 
+export class TooManyRequestsException extends AppException {
+  constructor(message = 'Too Many Requests') {
+    super(message, HttpStatus.TOO_MANY_REQUESTS);
+  }
+}
+
 export class InternalServerErrorException extends AppException {
   constructor(message = 'Internal Server Error') {
     super(message, HttpStatus.INTERNAL_SERVER_ERROR);

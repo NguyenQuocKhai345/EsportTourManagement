@@ -1,5 +1,5 @@
 import { IsIn, IsNotEmpty, IsString, Matches, ValidateIf } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Role } from '../../generated/prisma/enums';
 
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s])\S{8,}$/;
@@ -7,16 +7,19 @@ const PASSWORD_ERROR =
   'Mật khẩu phải có ít nhất 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt';
 
 export class UserLoginDto {
+  @ApiProperty({ example: '0912345678', description: 'Số điện thoại đăng nhập' })
   @IsString()
   @IsNotEmpty()
   @Matches(/^[0-9]{10}$/, { message: 'Số điện thoại không hợp lệ' })
   phone: string;
 
+  @ApiProperty({ example: 'Password@123', description: 'Mật khẩu tài khoản' })
   @IsString()
   @IsNotEmpty()
   @Matches(PASSWORD_REGEX, { message: PASSWORD_ERROR })
   password: string;
 
+  @ApiProperty({ example: 'device-abc-123', description: 'Mã thiết bị đăng nhập' })
   @IsString()
   @IsNotEmpty()
   deviceId: string;

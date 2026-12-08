@@ -32,7 +32,11 @@ const teamDetails = {
       name: true,
       participationType: true,
       tournament: { select: { id: true, name: true, status: true } },
-      game: { select: { id: true, name: true } },
+      game: {
+        select: { id: true, name: true, slug: true, participationType: true },
+      },
+      rankMin: true,
+      rankMax: true,
     },
   },
   captain: { select: { id: true, name: true } },
@@ -488,7 +492,9 @@ export class TeamsService {
           status: true,
           category: {
             select: {
+              gameId: true,
               participationType: true,
+              game: { select: { id: true, name: true } },
               tournament: { select: { status: true } },
             },
           },
@@ -510,6 +516,21 @@ export class TeamsService {
       ) {
         throw new ForbiddenException(
           'Chỉ người chơi đang hoạt động mới có thể gửi yêu cầu tham gia đội.',
+        );
+      }
+
+      const activeGameProfile = await tx.playerRating.findUnique({
+        where: {
+          userId_gameId: {
+            userId: requester.id,
+            gameId: team.category.gameId,
+          },
+        },
+        select: { id: true, isActive: true },
+      });
+      if (!activeGameProfile || !activeGameProfile.isActive) {
+        throw new BadRequestException(
+          `Bạn chưa tạo profile cho tựa game ${team.category.game.name}, vui lòng cập nhật thông tin ở mục Hồ sơ Game trước khi gửi yêu cầu tham gia đội.`,
         );
       }
 
@@ -922,17 +943,37 @@ export class TeamsService {
     });
   }
 
-  async list(categoryId: number, query: TeamListQueryDto, actorId?: number) {
-    const category = await this.getVisibleCategory(categoryId, actorId);
+  async list(
+    categoryId: number,
+    query: TeamListQueryDto,
+    actor?: { id?: number; role?: Role },
+  ) {
+    const category = await this.getVisibleCategory(categoryId, actor);
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
-    const where = {
-      categoryId: category.id,
-      OR: [
-        { status: TeamStatus.ACCEPTED },
-        ...(actorId ? [{ captainId: actorId }] : []),
-      ],
-    };
+    const actorId = actor?.id;
+    const isOrganizerOrAdmin =
+      actor?.role === Role.ADMIN ||
+      (actorId !== undefined && category.tournament.organizerId === actorId);
+    const isOpenRecruitingCategory =
+      category.participationType === ParticipationType.TEAM &&
+      category.tournament.status === TournamentStatus.REGISTRATION_OPEN;
+
+    const where = isOrganizerOrAdmin
+      ? { categoryId: category.id }
+      : {
+          categoryId: category.id,
+          OR: [
+            { status: TeamStatus.ACCEPTED },
+            ...(isOpenRecruitingCategory ? [{ status: TeamStatus.DRAFT }] : []),
+            ...(actorId !== undefined
+              ? [
+                  { captainId: actorId },
+                  { members: { some: { userId: actorId, leftAt: null } } },
+                ]
+              : []),
+          ],
+        };
     const [items, total] = await this.prisma.client.$transaction([
       this.prisma.client.team.findMany({
         where,
@@ -954,7 +995,7 @@ export class TeamsService {
     };
   }
 
-  async getById(id: number, actorId?: number) {
+  async getById(id: number, actor?: { id?: number; role?: Role }) {
     const team = await this.prisma.client.team.findUnique({
       where: { id },
       include: teamDetails,
@@ -962,18 +1003,40 @@ export class TeamsService {
     if (!team) {
       throw new NotFoundException('Không tìm thấy đội.');
     }
-    await this.getVisibleCategory(team.category.id, actorId);
-    if (team.status !== TeamStatus.ACCEPTED && team.captainId !== actorId) {
+    const category = await this.getVisibleCategory(team.category.id, actor);
+    const actorId = actor?.id;
+    const isOrganizerOrAdmin =
+      actor?.role === Role.ADMIN ||
+      (actorId !== undefined && category.tournament.organizerId === actorId);
+    const isMemberOrCaptain =
+      actorId !== undefined &&
+      (team.captainId === actorId ||
+        team.members.some((member: any) => member.user?.id === actorId));
+    const isOpenRecruitingDraft =
+      team.status === TeamStatus.DRAFT &&
+      category.participationType === ParticipationType.TEAM &&
+      category.tournament.status === TournamentStatus.REGISTRATION_OPEN;
+
+    if (
+      !isOrganizerOrAdmin &&
+      !isMemberOrCaptain &&
+      team.status !== TeamStatus.ACCEPTED &&
+      !isOpenRecruitingDraft
+    ) {
       throw new NotFoundException('Không tìm thấy đội.');
     }
     return { ...team, rosterCount: team.members.length };
   }
 
-  private async getVisibleCategory(categoryId: number, actorId?: number) {
+  private async getVisibleCategory(
+    categoryId: number,
+    actor?: { id?: number; role?: Role },
+  ) {
     const category = await this.prisma.client.category.findUnique({
       where: { id: categoryId },
       select: {
         id: true,
+        participationType: true,
         tournament: { select: { status: true, organizerId: true } },
       },
     });
@@ -982,7 +1045,8 @@ export class TeamsService {
     }
     if (
       category.tournament.status === TournamentStatus.DRAFT &&
-      category.tournament.organizerId !== actorId
+      category.tournament.organizerId !== actor?.id &&
+      actor?.role !== Role.ADMIN
     ) {
       throw new NotFoundException('Không tìm thấy hạng mục.');
     }
