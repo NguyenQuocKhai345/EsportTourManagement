@@ -4,7 +4,7 @@
 
 AI Service là một tiến trình NestJS riêng, chạy mặc định ở cổng `8000`. Backend chính tiếp tục chạy mặc định ở cổng `3000` và là cổng duy nhất mà frontend gọi. AI Service chỉ nhận lời gọi nội bộ từ Backend qua secret dùng chung.
 
-Phần hiện tại gồm nền tảng vận hành `AI00x`, **AI001 đầy đủ 3 giai đoạn** (hỗ trợ `rule-based-baseline` khi `AI_PROVIDER=none`, **Hybrid LLM** qua `groq`, `openrouter`, `openai-compatible`, `gemini`, **backup provider dự phòng** khi provider chính gặp lỗi như Gemini 503, cùng API lịch sử/cooldown/isStale ở Backend), chưa có RAG. Danh sách capabilities hiện có `AI001` (contract version `1.0`). API key của provider chính và dự phòng chỉ nằm ở `backend/.env.ai` phía AI Service; Backend chính không đọc API key. Xem chi tiết AI001 tại [ai001.md](./ai001.md).
+Phần hiện tại gồm nền tảng vận hành `AI00x`, **AI001 đầy đủ 3 giai đoạn** (hỗ trợ `rule-based-baseline` khi `AI_PROVIDER=none`, **Hybrid LLM** qua `groq`, `openrouter`, `openai-compatible`, `gemini`, **backup provider dự phòng** khi provider chính gặp lỗi như Gemini 503, cùng API lịch sử/cooldown/isStale ở Backend), và **AI002 Giai đoạn 1 & 2** (xếp hạng & đề xuất các đội `PENDING` phù hợp nhất theo hạng mục, hỗ trợ cả `RULE_BASED_BASELINE` lẫn `HYBRID_LLM` đọc `CategoryEligibilityRule` + `RuleDocument`/`RuleChunk` + `application` với Anti-Hallucination Guard), chưa có RAG. Danh sách capabilities hiện có `AI001` và `AI002` (đều contract version `1.0`). API key của provider chính và dự phòng chỉ nằm ở `backend/.env.ai` phía AI Service; Backend chính không đọc API key. Xem chi tiết tại [ai001.md](./ai001.md) và [ai002.md](./ai002.md).
 
 ## Sơ đồ luồng
 
@@ -27,18 +27,22 @@ Frontend không gọi trực tiếp cổng 8000. Backend xác thực người d�
 | --- | --- | --- |
 | Contract dùng chung | `src/ai-contracts/ai-service.contract.ts` | Cấu trúc request, task handler, capability, health và execution metadata. |
 | Contract AI001 | `src/ai-contracts/ai001-candidate-ranking.contract.ts` | Input/output contract v1.0 và runtime validator cho tác vụ AI001. |
+| Contract AI002 | `src/ai-contracts/ai002-registration-review.contract.ts` | Input/output contract v1.0 và runtime validator cho tác vụ AI002 (gồm `RuleDocument`/`RuleChunk`). |
 | DTO chẩn đoán | `src/ai-contracts/ai-diagnostics.dto.ts` | Validate payload echo. |
 | Tiến trình độc lập | `src/ai-service/main.ts` | Khởi tạo Nest app riêng, prefix `/internal/ai/v1`, cổng `AI_PORT`. |
-| Module AI | `src/ai-service/ai-service.module.ts` | Đăng ký controller, registry, task AI001, token guard và provider port. |
-| Registry | `src/ai-service/core/ai-task-registry.ts` | Tra cứu task theo mã; phát hiện mã trùng; hiện đã đăng ký `AI001`. |
+| Module AI | `src/ai-service/ai-service.module.ts` | Đăng ký controller, registry, task AI001, AI002, token guard và provider port. |
+| Registry | `src/ai-service/core/ai-task-registry.ts` | Tra cứu task theo mã; phát hiện mã trùng; hiện đã đăng ký `AI001`, `AI002`. |
+| Shared Rating Evaluator | `src/ai-service/shared/rating-evidence.evaluator.ts` | Đánh giá độc lập độ mới Game Rating và bằng chứng System Rating bằng code (dùng chung cho AI001 & AI002). |
 | AI001 Handler (GĐ1 & GĐ2) | `src/ai-service/tasks/ai001/ai001-candidate-ranking.handler.ts` | Đánh giá ứng viên xin gia nhập đội (tự chọn `RULE_BASED_BASELINE` hoặc `HYBRID_LLM` theo cấu hình `AI_PROVIDER`). |
-| Rating Evidence Evaluator | `src/ai-service/tasks/ai001/rating-evidence.evaluator.ts` | Đánh giá độc lập độ mới Game Rating và bằng chứng System Rating bằng code. |
+| AI002 Handler (GĐ1 & GĐ2) | `src/ai-service/tasks/ai002/ai002-registration-review.handler.ts`, `ai002-baseline.evaluator.ts` | Đánh giá, xếp hạng và đề xuất các đội `PENDING` phù hợp nhất cho hạng mục (tự chọn `RULE_BASED_BASELINE` hoặc `HYBRID_LLM` theo cấu hình `AI_PROVIDER`). |
 | AI001 Prompt & Output Guard | `src/ai-service/tasks/ai001/ai001-prompt.builder.ts`, `ai001-llm-output.validator.ts` | Xây prompt Hybrid có rubric và kiểm tra chống bịa dữ liệu (ID, thứ hạng, luật cứng eligibility). |
+| AI002 Prompt & Output Guard | `src/ai-service/tasks/ai002/ai002-prompt.builder.ts`, `ai002-llm-output.validator.ts` | Xây prompt Hybrid đọc `CategoryEligibilityRule`, `RuleDocument`/`RuleChunk`, `application` (chống prompt injection) và khóa chống bịa dữ liệu (quota suất trống, luật phòng vệ, số liệu rating). |
 | Provider port & adapters | `src/ai-service/core/ai-provider.port.ts`, `src/ai-service/providers/*` | Interface `AiProvider`, `OpenAiCompatibleAiProvider` (Groq/OpenRouter), `GeminiAiProvider` và factory đọc `.env.ai`. |
 | Internal controller | `src/ai-service/controllers/ai-internal.controller.ts` | Health, capabilities, thực thi task đã đăng ký và diagnostic echo. |
 | Internal auth | `src/ai-service/guards/ai-internal-token.guard.ts` | So sánh `x-ai-service-token` với `AI_INTERNAL_TOKEN`. |
 | Backend client | `src/ai-client/ai-service.client.ts` | Gọi service nội bộ (`health`, `diagnosticEcho`, `executeTask`), timeout và chuẩn hóa lỗi. |
 | API Captain AI001 | `src/modules/teams/team-candidate-ranking.service.ts` | Kiểm tra quyền Captain, lọc PII, gọi AI001, validate và lưu DB. |
+| API BTC AI002 | `src/modules/registrations/registration-ai-review.service.ts` | Kiểm tra quyền BTC/Admin theo hạng mục (`POST /categories/:categoryId/registration-ai-reviews`), lọc PII đệ quy `application`, gửi benchmark + `RuleDocument`/`RuleChunk`, gọi AI002, validate và lưu DB (không tự duyệt). |
 | API chẩn đoán admin | `src/ai-client/admin-ai-diagnostics.controller.ts` | Endpoint có đăng nhập và role ADMIN để kiểm tra kết nối. |
 
 ## API và luồng thực thi hiện có
@@ -59,7 +63,7 @@ Các route dưới `/internal/ai/v1` yêu cầu header `x-ai-service-token`:
 - `POST /tasks`
 - `POST /diagnostics/echo` (chỉ bật ngoài production khi `AI_DIAGNOSTICS_ENABLED=true`)
 
-`POST /tasks` chỉ chạy task đã được đăng ký. Hiện `AI001` (version `1.0`) đã được đăng ký ở chế độ Giai đoạn 1 (`rule-based-baseline`); các mã chưa đăng ký như `AI002` vẫn trả 404. Không có fallback tự bịa kết quả.
+`POST /tasks` chỉ chạy task đã được đăng ký. Hiện `AI001` (v1.0) và `AI002` (v1.0) đã được đăng ký; các mã chưa đăng ký như `AI003` vẫn trả 404. Không có fallback tự bịa kết quả.
 
 ## Chạy local
 
@@ -103,15 +107,15 @@ npm run start:ai:dev
 | `AI_DIAGNOSTICS_ENABLED` | Cả hai file | Bật echo diagnostic. Phải là `true` ở cả hai phía; không bật khi production. | `true` local, `false` production |
 | `AI_PROVIDER` | `.env.ai` | Chọn provider LLM: `none`, `groq`, `openrouter`, `openai-compatible`, hoặc `gemini`. Đặt `none` để chạy baseline không cần API key. | `none` |
 | `AI_API_KEY` | `.env.ai` | API key tạo từ dashboard của provider đã chọn. Chỉ đặt ở `.env.ai` local, không đưa vào git/chat. | Bắt buộc khi `AI_PROVIDER != none` |
-| `AI_MODEL` | `.env.ai` | Mã model theo tài liệu provider (VD: `llama-3.3-70b-versatile`, `meta-llama/llama-3.3-70b-instruct:free`, `gemini-3.5-flash-lite`). | Bắt buộc khi `AI_PROVIDER != none` |
+| `AI_MODEL` | `.env.ai` | Mã model theo tài liệu provider (VD: `openai/gpt-oss-120b`, `meta-llama/llama-3.3-70b-instruct:free`, `gemini-3.5-flash-lite`). | Bắt buộc khi `AI_PROVIDER != none` |
 | `AI_PROVIDER_BASE_URL` | `.env.ai` | Ghi đè endpoint API (mặc định có sẵn cho `groq`, `openrouter`, `gemini`; bắt buộc với `openai-compatible`). | Mặc định theo provider |
 | `AI_PROVIDER_TIMEOUT_MS` | `.env.ai` | Thời gian AI Service chờ phản hồi từ LLM provider (ms). | `20000` |
 | `AI_PROVIDER_TEMPERATURE` | `.env.ai` | Độ sáng tạo khi sinh JSON đánh giá (giữ thấp để ổn định). | `0.2` |
-| `AI_PROVIDER_MAX_TOKENS` | `.env.ai` | Giới hạn số token đầu ra tối đa cho mỗi lần gọi provider. | `2048` |
+| `AI_PROVIDER_MAX_TOKENS` | `.env.ai` | Giới hạn số token đầu ra tối đa cho mỗi lần gọi provider. | `4096` |
 | `AI_PROVIDER_JSON_MODE` | `.env.ai` | Gửi `response_format: json_object` với OpenAI-compatible API; đặt `false` nếu model tùy chỉnh không hỗ trợ. | `true` |
 | `AI_FALLBACK_PROVIDER` | `.env.ai` | Provider dự phòng khi provider chính lỗi (VD: chính `gemini`, dự phòng `groq`). Đặt `none` nếu không dùng. | `none` |
 | `AI_FALLBACK_API_KEY` | `.env.ai` | API key của provider dự phòng (chỉ đặt ở `.env.ai` local). | Bắt buộc khi `AI_FALLBACK_PROVIDER != none` |
-| `AI_FALLBACK_MODEL` | `.env.ai` | Model ID của provider dự phòng (VD: `llama-3.3-70b-versatile`). | Bắt buộc khi `AI_FALLBACK_PROVIDER != none` |
+| `AI_FALLBACK_MODEL` | `.env.ai` | Model ID của provider dự phòng (VD: `openai/gpt-oss-120b`). | Bắt buộc khi `AI_FALLBACK_PROVIDER != none` |
 | `AI001_COOLDOWN_SECONDS` | `.env` | Thời gian chờ tối thiểu (giây) giữa 2 lần chạy AI001 của cùng 1 đội; trả `429` nếu gọi sớm hơn (`0` để tắt). | `30` |
 | `AI001_MAX_CANDIDATES` | `.env` | Số lượng ứng viên `PENDING` tối đa trong 1 lần chạy AI001 để bảo vệ token free tier. | `25` |
 

@@ -25,4 +25,5 @@ Tài liệu mô tả hiện trạng phải được đối chiếu với source 
 ## AI Service
 
 - [Nền tảng AI Service](./ai-service/base.md): tiến trình độc lập, contract AI00x, luồng request, cấu hình local, diagnostics và lựa chọn provider.
-- [AI001 — Xếp hạng ứng viên xin gia nhập đội](./ai-service/ai001.md): API Captain, quy tắc đánh giá 2 nguồn rating độc lập, lọc PII, lưu trữ và kiểm thử Giai đoạn 1.
+- [AI001 — Xếp hạng ứng viên xin gia nhập đội](./ai-service/ai001.md): API Captain, quy tắc đánh giá 2 nguồn rating độc lập, lọc PII, Hybrid LLM, lịch sử/cooldown/`isStale` và kiểm thử.
+- [AI002 — Đánh giá & đề xuất hồ sơ đăng ký cho BTC](./ai-service/ai002.md): API cấp hạng mục cho BTC/Admin, xếp hạng điểm phù hợp, Hybrid LLM đọc điều kiện + `RuleDocument`/`RuleChunk` + `application`, anti-hallucination guard và seed mẫu.

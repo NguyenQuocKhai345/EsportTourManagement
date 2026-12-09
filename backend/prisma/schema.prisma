@@ -542,14 +542,20 @@ model RegistrationRosterChange {
 }
 
 model RegistrationAIReview {
-  id             Int                    @id @default(autoincrement())
-  registrationId Int
-  requestedById  Int
-  recommendation AIReviewRecommendation
-  summary        String                 @db.Text
-  findings       Json?
-  modelName      String?                @db.VarChar(100)
-  createdAt      DateTime               @default(now())
+  id              Int                    @id @default(autoincrement())
+  registrationId  Int
+  requestedById   Int
+  requestId       String?                @db.VarChar(64)
+  contractVersion String?                @db.VarChar(30)
+  provider        String?                @db.VarChar(60)
+  recommendation  AIReviewRecommendation
+  confidence      Float?
+  summary         String                 @db.Text
+  findings        Json?
+  input           Json?
+  metadata        Json?
+  modelName       String?                @db.VarChar(100)
+  createdAt       DateTime               @default(now())
 
   registration Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   requestedBy  User         @relation("RegistrationAIRequester", fields: [requestedById], references: [id], onDelete: Restrict)

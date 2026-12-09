@@ -12,6 +12,7 @@
     "seed": "ts-node prisma/seed.ts",
     "seed:games": "ts-node prisma/seed-games.ts",
     "seed:profiles": "ts-node prisma/seed-player-profiles.ts",
+    "seed:ai002": "ts-node prisma/seed-ai002-registrations.ts",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

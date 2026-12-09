@@ -43,7 +43,8 @@ Roster hiện hành luôn xác định từ `TeamMember` lọc `leftAt: null`, k
 - Team chỉ thuộc category tạo ra nó. Team `SOLO` có một member là Captain; không add/remove/join request.
 - `TEAM` không vượt `maxPlayers`; remove giữ minPlayers theo rule hiện tại. Team có thể được tạo ban đầu chỉ với Captain; minPlayers phải đạt trước registration theo nghiệp vụ.
 - Player chỉ ở tối đa một Team đang hoạt động trong cùng category. DRAFT/PENDING/ACCEPTED được xem là active team lifecycle cho kiểm tra roster; REJECTED/DISBANDED không chiếm slot.
-- Join request chỉ cho TEAM/DRAFT và tournament `REGISTRATION_OPEN`; identity từ token; người chơi bắt buộc phải có `PlayerRating` đang hoạt động (`isActive = true`) cho đúng tựa game của hạng mục (nếu chưa có sẽ trả `400` kèm hướng dẫn tạo profile ở mục Hồ sơ Game). Một pending request per Team/User. Chỉ Captain của Team xử lý.
+- Kiểm tra điều kiện game & rank sớm ngay khi tạo đội (`POST /categories/:categoryId/teams`), thêm thành viên (`POST /teams/:id/members`), gửi join request (`POST /teams/:id/join-requests`) và duyệt join request (`POST /teams/:id/join-requests/:requestId/accept`): mọi người chơi tham gia đội bắt buộc phải có `PlayerRating` đang hoạt động (`isActive = true`, `gameRating != null`) cho đúng tựa game của hạng mục; nếu hạng mục cấu hình `rankMin`/`rankMax` thì bậc rank hiện tại bắt buộc phải nằm trong khoảng `[rankMin, rankMax]`.
+- Join request chỉ cho TEAM/DRAFT và tournament `REGISTRATION_OPEN`; identity từ token; một pending request per Team/User. Chỉ Captain của Team xử lý.
 - Accept/reject là PENDING → ACCEPTED/REJECTED; không xử lý lần hai. Accept kiểm tra lại user, membership và capacity rồi cập nhật request + TeamMember trong transaction.
 - Category row lock được dùng trong roster/request writes để serialize capacity và membership checks. DB có partial unique indexes cho pending request và active membership history.
 

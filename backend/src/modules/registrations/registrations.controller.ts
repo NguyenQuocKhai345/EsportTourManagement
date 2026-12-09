@@ -18,12 +18,16 @@ import {
   SubmitRegistrationDto,
 } from './dto/registration.dto';
 import { RegistrationsService } from './registrations.service';
+import { RegistrationAiReviewService } from './registration-ai-review.service';
 
 @ApiTags('Registrations')
 @ApiBearerAuth('accessToken')
 @Controller({ version: '1' })
 export class RegistrationsController {
-  constructor(private readonly registrationsService: RegistrationsService) {}
+  constructor(
+    private readonly registrationsService: RegistrationsService,
+    private readonly registrationAiReviewService: RegistrationAiReviewService,
+  ) {}
 
   @Post('teams/:teamId/registration')
   @Roles(Role.PLAYER, Role.BTC, Role.ADMIN)
@@ -74,6 +78,30 @@ export class RegistrationsController {
     @Req() req: any,
   ) {
     return this.registrationsService.getById(id, req.user.id, req.user.role);
+  }
+
+  @Post('categories/:categoryId/registration-ai-reviews')
+  @Roles(Role.BTC, Role.ADMIN)
+  @ResponseMessage(
+    'AI đánh giá và xếp hạng đề xuất các hồ sơ chờ duyệt thành công (chỉ mang tính tham khảo)',
+  )
+  @ApiOperation({
+    summary:
+      'BTC/Admin chủ động yêu cầu AI đánh giá, xếp hạng và đề xuất các đội PENDING phù hợp nhất cho hạng mục (AI002)',
+  })
+  @ApiResponse({
+    status: 201,
+    description:
+      'Trả về bảng xếp hạng điểm phù hợp (fitScore), đề xuất APPROVE/REVIEW/REJECT theo suất trống và lưu kết quả tham khảo; AI không tự duyệt',
+  })
+  requestCategoryAiReview(
+    @Param('categoryId', ParseIntPipe) categoryId: number,
+    @Req() req: any,
+  ) {
+    return this.registrationAiReviewService.reviewCategoryPendingRegistrations(
+      categoryId,
+      req.user,
+    );
   }
 
   @Post('registrations/:id/approve')

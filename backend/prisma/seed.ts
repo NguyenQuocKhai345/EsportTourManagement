@@ -4,6 +4,7 @@ import { createHash } from 'crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import { seedDemoPlayerProfiles } from './seed-player-profiles';
+import { seedAi002DemoRegistrations } from './seed-ai002-registrations';
 
 const DEMO_ID = 900_000;
 const id = (value: number) => DEMO_ID + value;
@@ -1475,6 +1476,7 @@ async function main() {
     );
 
     await seedDemoPlayerProfiles(prisma);
+    await seedAi002DemoRegistrations(prisma);
 
     console.info('Demo seed completed. Demo account password: Demo@123456');
     console.info('Demo account emails use the @etm.demo domain.');

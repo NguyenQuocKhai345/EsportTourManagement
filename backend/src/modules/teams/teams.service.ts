@@ -86,9 +86,13 @@ export class TeamsService {
         where: { id: categoryId },
         select: {
           id: true,
+          gameId: true,
           participationType: true,
           maxPlayers: true,
           maxTeams: true,
+          game: { select: { id: true, name: true } },
+          rankMin: { select: { id: true, name: true, sortOrder: true } },
+          rankMax: { select: { id: true, name: true, sortOrder: true } },
           tournament: { select: { status: true } },
         },
       });
@@ -133,6 +137,13 @@ export class TeamsService {
       }
 
       const rosterUserIds = [actor.id, ...users.map((user: any) => user.id)];
+      await this.assertUsersMeetCategoryGameAndRank(
+        tx,
+        category,
+        rosterUserIds,
+        'tạo đội trong hạng mục này',
+      );
+
       const existingMemberships = await tx.teamMember.findMany({
         where: {
           userId: { in: rosterUserIds },
@@ -294,6 +305,13 @@ export class TeamsService {
           'Thành viên phải là người chơi đang hoạt động.',
         );
       }
+
+      await this.assertUsersMeetCategoryGameAndRank(
+        tx,
+        team.category,
+        [user.id],
+        'tham gia đội trong hạng mục này',
+      );
 
       const existingMembership = await tx.teamMember.findFirst({
         where: {
@@ -495,6 +513,8 @@ export class TeamsService {
               gameId: true,
               participationType: true,
               game: { select: { id: true, name: true } },
+              rankMin: { select: { id: true, name: true, sortOrder: true } },
+              rankMax: { select: { id: true, name: true, sortOrder: true } },
               tournament: { select: { status: true } },
             },
           },
@@ -519,20 +539,13 @@ export class TeamsService {
         );
       }
 
-      const activeGameProfile = await tx.playerRating.findUnique({
-        where: {
-          userId_gameId: {
-            userId: requester.id,
-            gameId: team.category.gameId,
-          },
-        },
-        select: { id: true, isActive: true },
-      });
-      if (!activeGameProfile || !activeGameProfile.isActive) {
-        throw new BadRequestException(
-          `Bạn chưa tạo profile cho tựa game ${team.category.game.name}, vui lòng cập nhật thông tin ở mục Hồ sơ Game trước khi gửi yêu cầu tham gia đội.`,
-        );
-      }
+      await this.assertUsersMeetCategoryGameAndRank(
+        tx,
+        team.category,
+        [requester.id],
+        'gửi yêu cầu tham gia đội',
+        true,
+      );
 
       const existingMembership = await tx.teamMember.findFirst({
         where: {
@@ -680,6 +693,13 @@ export class TeamsService {
       ) {
         throw new ConflictException('Người gửi yêu cầu không còn hợp lệ.');
       }
+
+      await this.assertUsersMeetCategoryGameAndRank(
+        tx,
+        team.category,
+        [request.userId],
+        'được nhận vào đội trong hạng mục này',
+      );
 
       const existingMembership = await tx.teamMember.findFirst({
         where: {
@@ -1079,9 +1099,13 @@ export class TeamsService {
         category: {
           select: {
             id: true,
+            gameId: true,
             participationType: true,
             minPlayers: true,
             maxPlayers: true,
+            game: { select: { id: true, name: true } },
+            rankMin: { select: { id: true, name: true, sortOrder: true } },
+            rankMax: { select: { id: true, name: true, sortOrder: true } },
             tournament: { select: { status: true } },
           },
         },
@@ -1112,6 +1136,81 @@ export class TeamsService {
     }
 
     return team;
+  }
+
+  private async assertUsersMeetCategoryGameAndRank(
+    tx: any,
+    category: {
+      gameId: number;
+      game: { name: string };
+      rankMin?: { name: string; sortOrder: number } | null;
+      rankMax?: { name: string; sortOrder: number } | null;
+    },
+    userIds: number[],
+    actionDescription: string,
+    isSelfJoinRequest = false,
+  ) {
+    if (userIds.length === 0) return;
+
+    const profiles = await tx.playerRating.findMany({
+      where: {
+        userId: { in: userIds },
+        gameId: category.gameId,
+        isActive: true,
+        gameRating: { not: null },
+      },
+      select: {
+        userId: true,
+        currentRank: {
+          select: {
+            name: true,
+            sortOrder: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+    const profileByUserId = new Map<number, (typeof profiles)[number]>(
+      profiles.map((profile: any) => [profile.userId, profile]),
+    );
+
+    const missingProfileUserId = userIds.find(
+      (userId) => !profileByUserId.has(userId),
+    );
+    if (missingProfileUserId !== undefined) {
+      if (isSelfJoinRequest) {
+        throw new BadRequestException(
+          `Bạn chưa tạo profile cho tựa game ${category.game.name}, vui lòng cập nhật thông tin ở mục Hồ sơ Game trước khi ${actionDescription}.`,
+        );
+      }
+      throw new BadRequestException(
+        `Mọi thành viên phải có Player Game Profile đang hoạt động cho tựa game ${category.game.name} trước khi ${actionDescription}.`,
+      );
+    }
+
+    const hasRankBounds = Boolean(category.rankMin || category.rankMax);
+    if (!hasRankBounds) return;
+
+    const rankRangeText = `${category.rankMin?.name ?? 'Không giới hạn'} – ${category.rankMax?.name ?? 'Không giới hạn'}`;
+    for (const userId of userIds) {
+      const profile = profileByUserId.get(userId);
+      const currentRank = profile?.currentRank;
+      if (!currentRank || !currentRank.isActive) {
+        throw new BadRequestException(
+          `Người chơi cần khai báo bậc rank đang hoạt động cho game ${category.game.name} trong khoảng ${rankRangeText} trước khi ${actionDescription}.`,
+        );
+      }
+      if (
+        (category.rankMin && currentRank.sortOrder < category.rankMin.sortOrder) ||
+        (category.rankMax && currentRank.sortOrder > category.rankMax.sortOrder)
+      ) {
+        throw new BadRequestException(
+          isSelfJoinRequest
+            ? `Rank hiện tại của bạn (${currentRank.name}) không nằm trong khoảng cho phép của hạng mục (${rankRangeText}).`
+            : `Rank hiện tại của thành viên (${currentRank.name}) không nằm trong khoảng cho phép của hạng mục (${rankRangeText}).`,
+        );
+      }
+    }
   }
 
   private assertJoinRequestTeamOpen(team: any) {

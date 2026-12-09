@@ -38,15 +38,21 @@ export class RegistrationsService {
           },
           members: {
             where: { leftAt: null },
-            select: { id: true, userId: true },
+            select: {
+              id: true,
+              userId: true,
+              user: { select: { status: true, role: true } },
+            },
           },
-          registration: true,
+          registrations: { take: 1 },
         },
       });
 
       if (!team) {
         throw new NotFoundException('Không tìm thấy đội thi đấu.');
       }
+
+      const existingRegistration = team.registrations?.[0] ?? null;
 
       if (team.captainId !== actorId) {
         throw new ForbiddenException(
@@ -62,7 +68,7 @@ export class RegistrationsService {
 
       if (
         team.status === TeamStatus.PENDING ||
-        team.registration?.status === RegistrationStatus.PENDING
+        existingRegistration?.status === RegistrationStatus.PENDING
       ) {
         throw new ConflictException(
           'Đội đã có đơn đăng ký đang chờ Ban tổ chức xét duyệt.',
@@ -71,7 +77,7 @@ export class RegistrationsService {
 
       if (
         team.status === TeamStatus.ACCEPTED ||
-        team.registration?.status === RegistrationStatus.APPROVED
+        existingRegistration?.status === RegistrationStatus.APPROVED
       ) {
         throw new ConflictException(
           'Đội đã được Ban tổ chức phê duyệt tham gia giải đấu.',
@@ -82,6 +88,31 @@ export class RegistrationsService {
       if (tournament.status !== TournamentStatus.REGISTRATION_OPEN) {
         throw new BadRequestException(
           'Giải đấu hiện không mở đăng ký tham gia.',
+        );
+      }
+
+      const now = new Date();
+      if (tournament.registrationOpensAt && now < tournament.registrationOpensAt) {
+        throw new BadRequestException(
+          'Chưa đến thời điểm mở đăng ký của giải đấu.',
+        );
+      }
+      if (
+        tournament.registrationClosesAt &&
+        now > tournament.registrationClosesAt
+      ) {
+        throw new BadRequestException(
+          'Đã quá thời hạn nộp đơn đăng ký của giải đấu.',
+        );
+      }
+
+      const inactiveOrInvalidMember = team.members.find(
+        (member: any) =>
+          member.user?.status !== 'ACTIVE' || member.user?.role !== Role.PLAYER,
+      );
+      if (inactiveOrInvalidMember) {
+        throw new ConflictException(
+          'Tất cả thành viên trong đội phải là tài khoản PLAYER đang hoạt động.',
         );
       }
 
@@ -144,6 +175,20 @@ export class RegistrationsService {
       // Khóa dòng Category để serialize kiểm tra quota và đồng bộ luồng đăng ký
       await tx.$queryRaw`SELECT "id" FROM "categories" WHERE "id" = ${team.categoryId} FOR UPDATE`;
 
+      if (team.category.maxTeams !== null) {
+        const acceptedTeamsCount = await tx.team.count({
+          where: {
+            categoryId: team.categoryId,
+            status: TeamStatus.ACCEPTED,
+          },
+        });
+        if (acceptedTeamsCount >= team.category.maxTeams) {
+          throw new ConflictException(
+            `Hạng mục đã đạt giới hạn tối đa số đội được duyệt (${team.category.maxTeams} đội). Không thể nộp thêm hồ sơ.`,
+          );
+        }
+      }
+
       const registration = await tx.registration.upsert({
         where: { teamId },
         create: {
@@ -187,12 +232,14 @@ export class RegistrationsService {
     return this.prisma.client.$transaction(async (tx: any) => {
       const team = await tx.team.findUnique({
         where: { id: teamId },
-        include: { registration: true },
+        include: { registrations: { take: 1 } },
       });
 
       if (!team) {
         throw new NotFoundException('Không tìm thấy đội thi đấu.');
       }
+
+      const existingRegistration = team.registrations?.[0] ?? null;
 
       if (team.captainId !== actorId) {
         throw new ForbiddenException(
@@ -202,8 +249,8 @@ export class RegistrationsService {
 
       if (
         team.status !== TeamStatus.PENDING ||
-        !team.registration ||
-        team.registration.status !== RegistrationStatus.PENDING
+        !existingRegistration ||
+        existingRegistration.status !== RegistrationStatus.PENDING
       ) {
         throw new BadRequestException(
           'Chỉ có thể rút đơn đăng ký khi hồ sơ đang ở trạng thái chờ xét duyệt (PENDING).',
@@ -436,7 +483,10 @@ export class RegistrationsService {
         },
       });
 
-      if (acceptedTeamsCount >= category.maxTeams) {
+      if (
+        category.maxTeams !== null &&
+        acceptedTeamsCount >= category.maxTeams
+      ) {
         throw new ConflictException(
           `Hạng mục đã đạt giới hạn tối đa số đội tham gia (${category.maxTeams} đội). Không thể phê duyệt thêm.`,
         );
