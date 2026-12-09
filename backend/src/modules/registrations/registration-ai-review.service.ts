@@ -1,4 +1,5 @@
-import { BadGatewayException, Injectable } from '@nestjs/common';
+import { BadGatewayException, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import {
   AI002_CONTRACT_VERSION,
@@ -16,6 +17,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  TooManyRequestsException,
 } from '../../format-response/errors/error';
 import {
   AIReviewRecommendation,
@@ -27,6 +29,7 @@ import {
   UserStatus,
 } from '../../generated/prisma/enums';
 import { PrismaService } from '../../prisma/prisma.service';
+import { CategoryAiReviewListQueryDto } from './dto/registration.dto';
 
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PHONE_PATTERN = /(?:\+?\d[\d\s().-]{7,}\d)/g;
@@ -36,6 +39,17 @@ const MAX_CHUNKS_PER_DOCUMENT = 10;
 const MAX_CHUNK_CHARS = 1200;
 const MAX_APPLICATION_STRING_CHARS = 800;
 
+const DEFAULT_COOLDOWN_SECONDS = 30;
+const DEFAULT_MAX_REGISTRATIONS = 20;
+
+export type Ai002StaleReason =
+  | 'PENDING_REGISTRATIONS_CHANGED'
+  | 'CATEGORY_QUOTA_CHANGED'
+  | 'ROSTER_CHANGED'
+  | 'PROFILES_UPDATED'
+  | 'CATEGORY_RULES_CHANGED'
+  | 'APPLICATIONS_UPDATED';
+
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -43,6 +57,24 @@ function round2(value: number): number {
 function average(values: number[]): number | null {
   if (values.length === 0) return null;
   return round2(values.reduce((acc, item) => acc + item, 0) / values.length);
+}
+
+function parseNonNegativeInt(
+  raw: string | number | undefined | null,
+  fallback: number,
+): number {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return Math.floor(parsed);
+}
+
+function setsEqual(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((id) => setA.has(id));
 }
 
 function sanitizeText(text: string, maxLength: number): string {
@@ -125,11 +157,122 @@ export function humanizeMemberReferences(
   return result;
 }
 
+interface LiveCategoryStaleContext {
+  livePendingRegIds: number[];
+  liveAcceptedTeamsCount: number;
+  liveMaxTeams: number | null;
+  liveRosterUserIdsByTeamId: Map<number, number[]>;
+  liveRegStatusByRegId: Map<number, RegistrationStatus>;
+  liveRegUpdatedAtByRegId: Map<number, number>;
+  liveProfileTimestampByUserId: Map<number, number>;
+  latestRuleOrCategoryUpdatedAtMs: number;
+}
+
+function computeRunStaleState(
+  runCreatedAt: Date,
+  reviewsInRun: Array<{
+    registrationId: number;
+    metadata: any;
+    registration?: {
+      teamId: number;
+      status: RegistrationStatus;
+      updatedAt?: Date;
+    } | null;
+  }>,
+  live: LiveCategoryStaleContext,
+): { isStale: boolean; staleReasons: Ai002StaleReason[] } {
+  const staleReasons: Ai002StaleReason[] = [];
+  const runTimeMs = runCreatedAt.getTime();
+  const sampleMeta = reviewsInRun[0]?.metadata ?? {};
+  const sampleSnapshot = sampleMeta?.snapshot ?? {};
+
+  // 1. PENDING_REGISTRATIONS_CHANGED
+  const runRegIds = reviewsInRun.map((r) => r.registrationId);
+  const snapshotPendingIds: number[] = Array.isArray(
+    sampleSnapshot.pendingRegistrationIds,
+  )
+    ? sampleSnapshot.pendingRegistrationIds
+    : runRegIds;
+  const anyNonPending = runRegIds.some((regId) => {
+    const liveStatus = live.liveRegStatusByRegId.get(regId);
+    return liveStatus !== undefined && liveStatus !== RegistrationStatus.PENDING;
+  });
+  if (anyNonPending || !setsEqual(snapshotPendingIds, live.livePendingRegIds)) {
+    staleReasons.push('PENDING_REGISTRATIONS_CHANGED');
+  }
+
+  // 2. CATEGORY_QUOTA_CHANGED
+  if (
+    (typeof sampleSnapshot.acceptedTeamsCount === 'number' &&
+      sampleSnapshot.acceptedTeamsCount !== live.liveAcceptedTeamsCount) ||
+    (sampleSnapshot.maxTeams !== undefined &&
+      sampleSnapshot.maxTeams !== live.liveMaxTeams)
+  ) {
+    staleReasons.push('CATEGORY_QUOTA_CHANGED');
+  }
+
+  // 3. ROSTER_CHANGED
+  let rosterChanged = false;
+  const runMemberUserIds = new Set<number>();
+  for (const review of reviewsInRun) {
+    const snapMembers: number[] = Array.isArray(
+      review.metadata?.snapshot?.activeMemberUserIds,
+    )
+      ? review.metadata.snapshot.activeMemberUserIds
+      : [];
+    for (const uid of snapMembers) runMemberUserIds.add(uid);
+
+    const teamId = review.registration?.teamId;
+    if (teamId !== undefined && snapMembers.length > 0) {
+      const liveMembers = live.liveRosterUserIdsByTeamId.get(teamId);
+      if (liveMembers && !setsEqual(snapMembers, liveMembers)) {
+        rosterChanged = true;
+      }
+    }
+  }
+  if (rosterChanged) {
+    staleReasons.push('ROSTER_CHANGED');
+  }
+
+  // 4. PROFILES_UPDATED
+  let profileUpdated = false;
+  for (const uid of runMemberUserIds) {
+    const latestProfileTs = live.liveProfileTimestampByUserId.get(uid);
+    if (latestProfileTs !== undefined && latestProfileTs > runTimeMs) {
+      profileUpdated = true;
+      break;
+    }
+  }
+  if (profileUpdated) {
+    staleReasons.push('PROFILES_UPDATED');
+  }
+
+  // 5. CATEGORY_RULES_CHANGED
+  if (live.latestRuleOrCategoryUpdatedAtMs > runTimeMs) {
+    staleReasons.push('CATEGORY_RULES_CHANGED');
+  }
+
+  // 6. APPLICATIONS_UPDATED
+  const anyAppUpdated = runRegIds.some((regId) => {
+    const updatedTs = live.liveRegUpdatedAtByRegId.get(regId);
+    return updatedTs !== undefined && updatedTs > runTimeMs;
+  });
+  if (anyAppUpdated) {
+    staleReasons.push('APPLICATIONS_UPDATED');
+  }
+
+  return {
+    isStale: staleReasons.length > 0,
+    staleReasons,
+  };
+}
+
 @Injectable()
 export class RegistrationAiReviewService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiServiceClient: AiServiceClient,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async reviewCategoryPendingRegistrations(
@@ -138,66 +281,36 @@ export class RegistrationAiReviewService {
   ) {
     this.assertOrganizerOrAdmin(actor);
 
-    const category = await this.prisma.client.category.findUnique({
-      where: { id: categoryId },
-      include: {
-        tournament: {
-          select: {
-            id: true,
-            name: true,
-            organizerId: true,
-            status: true,
-            generalRules: true,
-          },
-        },
-        game: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            participationType: true,
-          },
-        },
-        rankMin: {
-          select: {
-            id: true,
-            name: true,
-            tier: true,
-            sortOrder: true,
-            rankScore: true,
-          },
-        },
-        rankMax: {
-          select: {
-            id: true,
-            name: true,
-            tier: true,
-            sortOrder: true,
-            rankScore: true,
-          },
-        },
-        eligibilityRules: {
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-          select: {
-            id: true,
-            name: true,
-            description: true,
-            isRequired: true,
-            sortOrder: true,
-          },
-        },
-      },
-    });
-
-    if (!category) {
-      throw new NotFoundException('Không tìm thấy hạng mục.');
-    }
-
+    const category = await this.getAuthorizedCategory(categoryId, actor);
     const tournament = category.tournament;
-    if (actor.role !== Role.ADMIN && tournament.organizerId !== actor.id) {
-      throw new ForbiddenException(
-        'Bạn không có quyền yêu cầu AI đánh giá hồ sơ của giải đấu này.',
-      );
+
+    // Phase 3 guardrail 1: DB-backed per-category cooldown (429 Too Many Requests)
+    const cooldownSeconds = parseNonNegativeInt(
+      this.config?.get<string>('AI002_COOLDOWN_SECONDS'),
+      DEFAULT_COOLDOWN_SECONDS,
+    );
+    if (cooldownSeconds > 0) {
+      const latestReview =
+        await this.prisma.client.registrationAIReview.findFirst({
+          where: {
+            registration: {
+              team: { categoryId: category.id },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, createdAt: true },
+        });
+      if (latestReview) {
+        const elapsedSeconds = Math.floor(
+          (Date.now() - latestReview.createdAt.getTime()) / 1000,
+        );
+        if (elapsedSeconds < cooldownSeconds) {
+          const waitSeconds = cooldownSeconds - elapsedSeconds;
+          throw new TooManyRequestsException(
+            `Vui lòng chờ ${waitSeconds} giây trước khi chạy lại AI đánh giá hồ sơ cho hạng mục này (giới hạn ${cooldownSeconds} giây/lần).`,
+          );
+        }
+      }
     }
 
     const [acceptedTeams, pendingRegistrations, ruleDocuments] =
@@ -289,6 +402,20 @@ export class RegistrationAiReviewService {
       );
     }
 
+    // Phase 3 guardrail 2: max pending registrations per AI002 run
+    const maxRegistrations = parseNonNegativeInt(
+      this.config?.get<string>('AI002_MAX_REGISTRATIONS'),
+      DEFAULT_MAX_REGISTRATIONS,
+    );
+    if (
+      maxRegistrations > 0 &&
+      validPendingRegistrations.length > maxRegistrations
+    ) {
+      throw new BadRequestException(
+        `Hạng mục hiện có ${validPendingRegistrations.length} hồ sơ chờ duyệt, vượt quá giới hạn tối đa ${maxRegistrations} hồ sơ cho một lần chạy AI002. Vui lòng xử lý bớt trước khi chạy lại.`,
+      );
+    }
+
     const acceptedMemberUserIds: number[] = Array.from(
       new Set<number>(
         acceptedTeams.flatMap((team: any) =>
@@ -369,7 +496,6 @@ export class RegistrationAiReviewService {
       playerRatings.map((rating: any) => [rating.userId, rating]),
     );
 
-    // Benchmark skill across already-accepted teams in this category
     const acceptedGameRatings: number[] = [];
     const acceptedSystemRatings: number[] = [];
     const acceptedRankScores: number[] = [];
@@ -811,6 +937,536 @@ export class RegistrationAiReviewService {
     };
   }
 
+  // ==================== PHASE 3: LỊCH SỬ AI REVIEW & IS_STALE ====================
+
+  async listCategoryReviewRuns(
+    categoryId: number,
+    actor: { id: number; role: Role; status?: UserStatus },
+    query: CategoryAiReviewListQueryDto,
+  ) {
+    this.assertOrganizerOrAdmin(actor);
+    const category = await this.getAuthorizedCategory(categoryId, actor);
+
+    const page = query.page ?? 1;
+    const limit = Math.min(query.limit ?? 10, 50);
+
+    const reviews = await this.prisma.client.registrationAIReview.findMany({
+      where: {
+        registration: {
+          team: { categoryId: category.id },
+        },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      include: {
+        requestedBy: { select: { id: true, name: true } },
+        registration: {
+          select: {
+            id: true,
+            teamId: true,
+            status: true,
+            updatedAt: true,
+            team: {
+              select: { id: true, name: true, tag: true, status: true },
+            },
+          },
+        },
+      },
+    });
+
+    // Group per-registration records by requestId into category review runs
+    const runOrder: string[] = [];
+    const grouped = new Map<string, typeof reviews>();
+    for (const review of reviews) {
+      const key = review.requestId ?? `legacy-${review.id}`;
+      let list = grouped.get(key);
+      if (!list) {
+        list = [];
+        grouped.set(key, list);
+        runOrder.push(key);
+      }
+      list.push(review);
+    }
+
+    const total = runOrder.length;
+    const pagedKeys = runOrder.slice((page - 1) * limit, page * limit);
+    const pagedReviews = pagedKeys.flatMap((key) => grouped.get(key) ?? []);
+
+    const liveContext =
+      pagedReviews.length > 0
+        ? await this.loadLiveCategoryStaleContext(category, pagedReviews)
+        : null;
+
+    const items = pagedKeys.map((key) => {
+      const group = grouped.get(key)!;
+      const first = group[0];
+      const meta = (first.metadata as any) ?? {};
+      const stale = liveContext
+        ? computeRunStaleState(first.createdAt, group, liveContext)
+        : { isStale: false, staleReasons: [] as Ai002StaleReason[] };
+
+      const sortedTeams = [...group].sort((a, b) => {
+        const rankA = (a.findings as any)?.rank ?? 9999;
+        const rankB = (b.findings as any)?.rank ?? 9999;
+        return rankA - rankB;
+      });
+
+      const recommendedApproveCount = group.filter(
+        (r) => r.recommendation === AIReviewRecommendation.APPROVE,
+      ).length;
+      const reviewCount = group.filter(
+        (r) => r.recommendation === AIReviewRecommendation.REVIEW,
+      ).length;
+      const rejectCount = group.filter(
+        (r) => r.recommendation === AIReviewRecommendation.REJECT,
+      ).length;
+
+      return {
+        requestId: first.requestId ?? key,
+        createdAt: first.createdAt.toISOString(),
+        requestedBy: first.requestedBy,
+        provider: first.provider,
+        modelName: first.modelName,
+        evaluationMode: meta.evaluationMode ?? null,
+        fallbackUsed: Boolean(meta.fallbackUsed),
+        primaryProvider: meta.primaryProvider ?? null,
+        durationMs: meta.durationMs ?? null,
+        usage: meta.usage ?? null,
+        summary: meta.categorySummary ?? first.summary,
+        evaluatedCount: group.length,
+        recommendedApproveCount,
+        reviewCount,
+        rejectCount,
+        isStale: stale.isStale,
+        staleReasons: stale.staleReasons,
+        teams: sortedTeams.map((review) => ({
+          reviewId: review.id,
+          registrationId: review.registrationId,
+          teamId: review.registration.team.id,
+          teamName: review.registration.team.name,
+          teamTag: review.registration.team.tag,
+          liveRegistrationStatus: review.registration.status,
+          liveTeamStatus: review.registration.team.status,
+          rank: (review.findings as any)?.rank ?? null,
+          fitScore: (review.findings as any)?.fitScore ?? null,
+          recommendation: review.recommendation,
+          confidence: review.confidence,
+        })),
+      };
+    });
+
+    return {
+      category: {
+        id: category.id,
+        name: category.name,
+        maxTeams: category.maxTeams ?? null,
+      },
+      items,
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async getCategoryReviewRunByRequestId(
+    categoryId: number,
+    requestId: string,
+    actor: { id: number; role: Role; status?: UserStatus },
+  ) {
+    this.assertOrganizerOrAdmin(actor);
+    const category = await this.getAuthorizedCategory(categoryId, actor);
+
+    const reviews = await this.prisma.client.registrationAIReview.findMany({
+      where: {
+        requestId,
+        registration: {
+          team: { categoryId: category.id },
+        },
+      },
+      orderBy: { id: 'asc' },
+      include: {
+        requestedBy: { select: { id: true, name: true } },
+        registration: {
+          select: {
+            id: true,
+            teamId: true,
+            status: true,
+            submittedAt: true,
+            updatedAt: true,
+            team: {
+              select: {
+                id: true,
+                name: true,
+                tag: true,
+                status: true,
+                members: {
+                  where: { leftAt: null },
+                  select: {
+                    userId: true,
+                    user: { select: { id: true, name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (reviews.length === 0) {
+      throw new NotFoundException(
+        'Không tìm thấy lần chạy AI đánh giá hồ sơ này trong hạng mục.',
+      );
+    }
+
+    const liveContext = await this.loadLiveCategoryStaleContext(
+      category,
+      reviews,
+    );
+    const first = reviews[0];
+    const meta = (first.metadata as any) ?? {};
+    const firstFindings = (first.findings as any) ?? {};
+    const stale = computeRunStaleState(first.createdAt, reviews, liveContext);
+
+    // Collect user names for both live members and historical memberAssessments
+    const allAssessmentUserIds: number[] = Array.from(
+      new Set<number>(
+        reviews.flatMap((review) =>
+          Array.isArray((review.findings as any)?.memberAssessments)
+            ? (review.findings as any).memberAssessments.map(
+                (m: any) => Number(m.userId),
+              )
+            : [],
+        ),
+      ),
+    ).filter((uid) => Number.isFinite(uid));
+
+    const memberDisplayById = new Map<number, { id: number; name: string }>();
+    for (const review of reviews) {
+      for (const member of review.registration.team.members) {
+        memberDisplayById.set(member.user.id, {
+          id: member.user.id,
+          name: member.user.name,
+        });
+      }
+    }
+    const missingUserIds = allAssessmentUserIds.filter(
+      (uid) => !memberDisplayById.has(uid),
+    );
+    if (missingUserIds.length > 0) {
+      const users = await this.prisma.client.user.findMany({
+        where: { id: { in: missingUserIds } },
+        select: { id: true, name: true },
+      });
+      for (const user of users) {
+        memberDisplayById.set(user.id, { id: user.id, name: user.name });
+      }
+    }
+
+    const sortedReviews = [...reviews].sort((a, b) => {
+      const rankA = (a.findings as any)?.rank ?? 9999;
+      const rankB = (b.findings as any)?.rank ?? 9999;
+      return rankA - rankB;
+    });
+
+    const recommendedApproveCount = reviews.filter(
+      (r) => r.recommendation === AIReviewRecommendation.APPROVE,
+    ).length;
+    const reviewCount = reviews.filter(
+      (r) => r.recommendation === AIReviewRecommendation.REVIEW,
+    ).length;
+    const rejectCount = reviews.filter(
+      (r) => r.recommendation === AIReviewRecommendation.REJECT,
+    ).length;
+
+    return {
+      requestId: first.requestId,
+      decisionNote:
+        'Kết quả AI chỉ mang tính tham khảo và xếp hạng đề xuất; Ban tổ chức là người quyết định duyệt/từ chối cuối cùng.',
+      createdAt: first.createdAt.toISOString(),
+      requestedBy: first.requestedBy,
+      isStale: stale.isStale,
+      staleReasons: stale.staleReasons,
+      tournament: {
+        id: category.tournament.id,
+        name: category.tournament.name,
+        status: category.tournament.status,
+      },
+      game: {
+        id: category.game.id,
+        name: category.game.name,
+        slug: category.game.slug,
+      },
+      category: {
+        id: category.id,
+        name: category.name,
+        participationType: category.participationType,
+        maxTeams: category.maxTeams ?? null,
+        liveAcceptedTeamsCount: liveContext.liveAcceptedTeamsCount,
+        liveRemainingSlots:
+          category.maxTeams !== null
+            ? Math.max(0, category.maxTeams - liveContext.liveAcceptedTeamsCount)
+            : null,
+      },
+      summary: meta.categorySummary ?? first.summary,
+      evaluationMode: meta.evaluationMode ?? null,
+      recommendedApproveCount,
+      reviewCount,
+      rejectCount,
+      ruleDocumentReferences: firstFindings.ruleDocumentReferences ?? [],
+      execution: {
+        service: 'gametour-ai-service',
+        provider: first.provider,
+        model: first.modelName,
+        durationMs: meta.durationMs ?? null,
+        usage: meta.usage ?? null,
+        fallbackUsed: Boolean(meta.fallbackUsed),
+        primaryProvider: meta.primaryProvider ?? null,
+      },
+      items: sortedReviews.map((review) => {
+        const findings = (review.findings as any) ?? {};
+        const rMeta = (review.metadata as any) ?? {};
+        const memberAssessments = Array.isArray(findings.memberAssessments)
+          ? findings.memberAssessments.map((assessment: any) => ({
+              ...assessment,
+              member: memberDisplayById.get(assessment.userId) ?? {
+                id: assessment.userId,
+                name: `User #${assessment.userId}`,
+              },
+            }))
+          : [];
+
+        return {
+          reviewId: review.id,
+          registrationId: review.registrationId,
+          registrationStatus: review.registration.status,
+          submittedAt: review.registration.submittedAt.toISOString(),
+          team: {
+            id: review.registration.team.id,
+            name: review.registration.team.name,
+            tag: review.registration.team.tag,
+            status: review.registration.team.status,
+            liveActiveMemberCount: review.registration.team.members.length,
+          },
+          rank: findings.rank ?? null,
+          fitScore: findings.fitScore ?? null,
+          recommendation: review.recommendation,
+          confidence: review.confidence,
+          confidenceLevel: rMeta.confidenceLevel ?? null,
+          reason: review.summary,
+          strengths: findings.strengths ?? [],
+          risks: findings.risks ?? [],
+          suggestedActionsForBtc: findings.suggestedActionsForBtc ?? [],
+          componentBreakdown: findings.componentBreakdown ?? null,
+          eligibilityRuleChecks: findings.eligibilityRuleChecks ?? [],
+          memberAssessments,
+        };
+      }),
+    };
+  }
+
+  private async getAuthorizedCategory(
+    categoryId: number,
+    actor: { id: number; role: Role },
+  ) {
+    const category = await this.prisma.client.category.findUnique({
+      where: { id: categoryId },
+      include: {
+        tournament: {
+          select: {
+            id: true,
+            name: true,
+            organizerId: true,
+            status: true,
+            generalRules: true,
+          },
+        },
+        game: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            participationType: true,
+          },
+        },
+        rankMin: {
+          select: {
+            id: true,
+            name: true,
+            tier: true,
+            sortOrder: true,
+            rankScore: true,
+          },
+        },
+        rankMax: {
+          select: {
+            id: true,
+            name: true,
+            tier: true,
+            sortOrder: true,
+            rankScore: true,
+          },
+        },
+        eligibilityRules: {
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            isRequired: true,
+            sortOrder: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+
+    if (!category) {
+      throw new NotFoundException('Không tìm thấy hạng mục.');
+    }
+
+    if (
+      actor.role !== Role.ADMIN &&
+      category.tournament.organizerId !== actor.id
+    ) {
+      throw new ForbiddenException(
+        'Bạn không có quyền truy cập dữ liệu AI đánh giá hồ sơ của giải đấu này.',
+      );
+    }
+
+    return category;
+  }
+
+  private async loadLiveCategoryStaleContext(
+    category: any,
+    reviews: Array<{
+      registrationId: number;
+      metadata: any;
+      registration?: {
+        id: number;
+        teamId: number;
+        status: RegistrationStatus;
+        updatedAt?: Date;
+      } | null;
+    }>,
+  ): Promise<LiveCategoryStaleContext> {
+    const teamIds: number[] = Array.from(
+      new Set<number>(
+        reviews
+          .map((r) => r.registration?.teamId)
+          .filter((id): id is number => typeof id === 'number'),
+      ),
+    );
+    const trackedMemberIds: number[] = Array.from(
+      new Set<number>(
+        reviews.flatMap((r) =>
+          Array.isArray(r.metadata?.snapshot?.activeMemberUserIds)
+            ? (r.metadata.snapshot.activeMemberUserIds as number[])
+            : [],
+        ),
+      ),
+    );
+
+    const [
+      livePendingRegs,
+      liveAcceptedTeamsCount,
+      liveTeamMembers,
+      liveProfiles,
+      liveRuleDocs,
+    ] = await Promise.all([
+      this.prisma.client.registration.findMany({
+        where: {
+          status: RegistrationStatus.PENDING,
+          team: { categoryId: category.id },
+        },
+        select: { id: true },
+      }),
+      this.prisma.client.team.count({
+        where: {
+          categoryId: category.id,
+          status: TeamStatus.ACCEPTED,
+        },
+      }),
+      teamIds.length > 0
+        ? this.prisma.client.teamMember.findMany({
+            where: { teamId: { in: teamIds }, leftAt: null },
+            select: { teamId: true, userId: true },
+          })
+        : Promise.resolve([]),
+      trackedMemberIds.length > 0
+        ? this.prisma.client.playerRating.findMany({
+            where: {
+              userId: { in: trackedMemberIds },
+              gameId: category.game.id,
+            },
+            select: { userId: true, updatedAt: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.client.ruleDocument.findMany({
+        where: {
+          tournamentId: category.tournament.id,
+          OR: [{ categoryId: null }, { categoryId: category.id }],
+        },
+        select: { updatedAt: true },
+      }),
+    ]);
+
+    const liveRosterUserIdsByTeamId = new Map<number, number[]>();
+    for (const teamId of teamIds) {
+      liveRosterUserIdsByTeamId.set(teamId, []);
+    }
+    for (const member of liveTeamMembers) {
+      const list = liveRosterUserIdsByTeamId.get(member.teamId) ?? [];
+      list.push(member.userId);
+      liveRosterUserIdsByTeamId.set(member.teamId, list);
+    }
+
+    const liveRegStatusByRegId = new Map<number, RegistrationStatus>();
+    const liveRegUpdatedAtByRegId = new Map<number, number>();
+    for (const review of reviews) {
+      if (review.registration) {
+        liveRegStatusByRegId.set(
+          review.registrationId,
+          review.registration.status,
+        );
+        if (review.registration.updatedAt) {
+          liveRegUpdatedAtByRegId.set(
+            review.registrationId,
+            review.registration.updatedAt.getTime(),
+          );
+        }
+      }
+    }
+
+    const liveProfileTimestampByUserId = new Map<number, number>();
+    for (const profile of liveProfiles) {
+      liveProfileTimestampByUserId.set(
+        profile.userId,
+        profile.updatedAt.getTime(),
+      );
+    }
+
+    const ruleTimestamps: number[] = [
+      category.updatedAt ? new Date(category.updatedAt).getTime() : 0,
+      ...(category.eligibilityRules ?? []).map((r: any) =>
+        r.updatedAt ? new Date(r.updatedAt).getTime() : 0,
+      ),
+      ...liveRuleDocs.map((d: any) =>
+        d.updatedAt ? new Date(d.updatedAt).getTime() : 0,
+      ),
+    ];
+
+    return {
+      livePendingRegIds: livePendingRegs.map((r: any) => r.id),
+      liveAcceptedTeamsCount,
+      liveMaxTeams: category.maxTeams ?? null,
+      liveRosterUserIdsByTeamId,
+      liveRegStatusByRegId,
+      liveRegUpdatedAtByRegId,
+      liveProfileTimestampByUserId,
+      latestRuleOrCategoryUpdatedAtMs: Math.max(0, ...ruleTimestamps),
+    };
+  }
+
   private assertOrganizerOrAdmin(actor: {
     id: number;
     role: Role;
@@ -818,7 +1474,7 @@ export class RegistrationAiReviewService {
   }) {
     if (actor.role !== Role.BTC && actor.role !== Role.ADMIN) {
       throw new ForbiddenException(
-        'Chỉ Ban tổ chức hoặc Quản trị viên mới có quyền yêu cầu AI đánh giá hồ sơ.',
+        'Chỉ Ban tổ chức hoặc Quản trị viên mới có quyền truy cập AI đánh giá hồ sơ.',
       );
     }
     if (actor.status !== undefined && actor.status !== UserStatus.ACTIVE) {

@@ -328,10 +328,12 @@ describe('Ai002RegistrationReviewHandler (Phase 2 Hybrid LLM + Anti-Hallucinatio
       },
     });
 
-    // Verify prompt includes RuleDocuments & prompt-injection defense
+    // Verify prompt includes RuleDocuments, prompt-injection defense, and verified rank bounds flags
     const sentPrompt = completeMock.mock.calls[0][0];
     expect(sentPrompt.systemPrompt).toContain('CHỐNG PROMPT INJECTION');
+    expect(sentPrompt.systemPrompt).toContain('rankWithinCategoryBounds');
     expect(sentPrompt.userPrompt).toContain('Điều 3 - Ưu tiên đội hồ sơ đầy đủ');
+    expect(sentPrompt.userPrompt).toContain('"rankWithinCategoryBounds":true');
 
     expect(result.evaluationMode).toBe('HYBRID_LLM');
     expect(result.recommendedApproveCount).toBe(1);

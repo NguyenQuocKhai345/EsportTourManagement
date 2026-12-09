@@ -358,12 +358,47 @@ export class RegistrationsService {
           },
           submittedBy: { select: { id: true, name: true } },
           reviewedBy: { select: { id: true, name: true } },
+          aiReviews: {
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: 1,
+            select: {
+              id: true,
+              requestId: true,
+              recommendation: true,
+              confidence: true,
+              provider: true,
+              modelName: true,
+              findings: true,
+              createdAt: true,
+            },
+          },
         },
       }),
       this.prisma.client.registration.count({ where }),
     ]);
 
-    return { items, total, page, limit };
+    const formattedItems = items.map((item: any) => {
+      const { aiReviews, ...rest } = item;
+      const latest = aiReviews?.[0] ?? null;
+      return {
+        ...rest,
+        latestAiReview: latest
+          ? {
+              id: latest.id,
+              requestId: latest.requestId,
+              recommendation: latest.recommendation,
+              confidence: latest.confidence,
+              rank: (latest.findings as any)?.rank ?? null,
+              fitScore: (latest.findings as any)?.fitScore ?? null,
+              provider: latest.provider,
+              modelName: latest.modelName,
+              createdAt: latest.createdAt,
+            }
+          : null,
+      };
+    });
+
+    return { items: formattedItems, total, page, limit };
   }
 
   async getById(id: number, actorId: number, actorRole: Role) {
@@ -408,6 +443,21 @@ export class RegistrationsService {
         },
         submittedBy: { select: { id: true, name: true } },
         reviewedBy: { select: { id: true, name: true } },
+        aiReviews: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 1,
+          select: {
+            id: true,
+            requestId: true,
+            recommendation: true,
+            confidence: true,
+            summary: true,
+            provider: true,
+            modelName: true,
+            findings: true,
+            createdAt: true,
+          },
+        },
       },
     });
 
@@ -426,7 +476,31 @@ export class RegistrationsService {
       );
     }
 
-    return registration;
+    const { aiReviews, ...restRegistration } = registration as any;
+    const latest = aiReviews?.[0] ?? null;
+
+    // Expose latestAiReview summary ONLY to BTC owner / Admin (internal review aid), not Captain
+    if (isBtcOwner || isAdmin) {
+      return {
+        ...restRegistration,
+        latestAiReview: latest
+          ? {
+              id: latest.id,
+              requestId: latest.requestId,
+              recommendation: latest.recommendation,
+              confidence: latest.confidence,
+              summary: latest.summary,
+              rank: (latest.findings as any)?.rank ?? null,
+              fitScore: (latest.findings as any)?.fitScore ?? null,
+              provider: latest.provider,
+              modelName: latest.modelName,
+              createdAt: latest.createdAt,
+            }
+          : null,
+      };
+    }
+
+    return restRegistration;
   }
 
   // ==================== BE011: BTC DUYỆT (APPROVE) VỚI QUOTA LOCKING ====================

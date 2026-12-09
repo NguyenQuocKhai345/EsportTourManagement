@@ -3,6 +3,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
+  TooManyRequestsException,
 } from '../../format-response/errors/error';
 import {
   ParticipationType,
@@ -237,6 +239,10 @@ describe('RegistrationAiReviewService (Category-level AI002 Phase 1)', () => {
         ]),
       },
       teamMember: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      registrationAIReview: {
+        findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
       $transaction: jest.fn().mockImplementation(async (callback: any) =>
@@ -569,6 +575,182 @@ describe('RegistrationAiReviewService (Category-level AI002 Phase 1)', () => {
       }),
     ).rejects.toBeInstanceOf(BadGatewayException);
     expect(createReviewMock).not.toHaveBeenCalled();
+  });
+
+  it('enforces per-category cooldown (429) and max pending registrations limit (400)', async () => {
+    const aiClient = { executeTask: jest.fn() } as any;
+    const { prisma } = buildMockPrisma();
+    prisma.client.registrationAIReview.findFirst.mockResolvedValueOnce({
+      id: 999,
+      createdAt: new Date(Date.now() - 5000), // 5 seconds ago (< 30s default)
+    });
+
+    const serviceWithCooldown = new RegistrationAiReviewService(
+      prisma,
+      aiClient,
+    );
+    await expect(
+      serviceWithCooldown.reviewCategoryPendingRegistrations(910101, {
+        id: 900002,
+        role: Role.BTC,
+        status: UserStatus.ACTIVE,
+      }),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
+
+    // Disable cooldown, set AI002_MAX_REGISTRATIONS = 1 while there are 2 pending registrations -> 400
+    const mockConfig = {
+      get: (key: string) => {
+        if (key === 'AI002_COOLDOWN_SECONDS') return '0';
+        if (key === 'AI002_MAX_REGISTRATIONS') return '1';
+        return undefined;
+      },
+    } as any;
+    const serviceWithCap = new RegistrationAiReviewService(
+      prisma,
+      aiClient,
+      mockConfig,
+    );
+    await expect(
+      serviceWithCap.reviewCategoryPendingRegistrations(910101, {
+        id: 900002,
+        role: Role.BTC,
+        status: UserStatus.ACTIVE,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('lists category review runs grouped by requestId, computes all staleReasons, and returns 404 on unknown/cross-category requestId', async () => {
+    const aiClient = { executeTask: jest.fn() } as any;
+    const runTime = new Date('2026-12-09T10:00:00.000Z');
+    const laterTime = new Date('2026-12-09T11:00:00.000Z');
+
+    const { prisma } = buildMockPrisma();
+    prisma.client.category.findUnique.mockResolvedValue({
+      id: 910101,
+      name: 'LoL Sinh viên',
+      participationType: ParticipationType.TEAM,
+      maxTeams: 4, // changed from snapshot maxTeams: 3 -> CATEGORY_QUOTA_CHANGED
+      updatedAt: laterTime, // changed after runTime -> CATEGORY_RULES_CHANGED
+      tournament: {
+        id: 910001,
+        name: 'ETM Demo',
+        organizerId: 900002,
+        status: TournamentStatus.REGISTRATION_OPEN,
+      },
+      game: { id: 1, name: 'League of Legends', slug: 'league-of-legends' },
+      eligibilityRules: [],
+    });
+
+    const historicalReviews = [
+      {
+        id: 801,
+        registrationId: 910501,
+        requestId: 'req-run-1',
+        provider: 'groq',
+        modelName: 'openai/gpt-oss-120b',
+        recommendation: 'APPROVE',
+        confidence: 0.9,
+        summary: 'Đội #1 phù hợp nhất.',
+        createdAt: runTime,
+        requestedBy: { id: 900002, name: 'Ban tổ chức' },
+        findings: {
+          rank: 1,
+          fitScore: 92,
+          strengths: ['Đủ hồ sơ'],
+          risks: [],
+          suggestedActionsForBtc: [],
+          eligibilityRuleChecks: [],
+          ruleDocumentReferences: [],
+          memberAssessments: [{ userId: 900003 }],
+        },
+        metadata: {
+          categorySummary: 'Tóm tắt run 1.',
+          evaluationMode: 'HYBRID_LLM',
+          fallbackUsed: true,
+          primaryProvider: 'gemini',
+          snapshot: {
+            acceptedTeamsCount: 1,
+            maxTeams: 3,
+            pendingRegistrationIds: [910501],
+            activeMemberUserIds: [900003, 900004],
+          },
+        },
+        registration: {
+          id: 910501,
+          teamId: 910301,
+          status: RegistrationStatus.APPROVED, // changed from PENDING -> PENDING_REGISTRATIONS_CHANGED
+          submittedAt: new Date('2026-12-05T10:00:00.000Z'),
+          updatedAt: laterTime, // changed after runTime -> APPLICATIONS_UPDATED
+          team: {
+            id: 910301,
+            name: 'AI002 Clean Squad',
+            tag: 'CLN',
+            status: TeamStatus.ACCEPTED,
+            members: [
+              { userId: 900003, user: { id: 900003, name: 'Người chơi 1' } },
+            ],
+          },
+        },
+      },
+    ];
+
+    prisma.client.registrationAIReview.findMany
+      .mockResolvedValueOnce(historicalReviews) // listCategoryReviewRuns
+      .mockResolvedValueOnce(historicalReviews) // getCategoryReviewRunByRequestId (hit)
+      .mockResolvedValueOnce([]); // getCategoryReviewRunByRequestId (miss -> 404)
+
+    prisma.client.registration.findMany.mockResolvedValue([]); // 0 pending now
+    prisma.client.team.count = jest.fn().mockResolvedValue(2); // accepted changed from 1 to 2
+    prisma.client.teamMember.findMany.mockResolvedValue([
+      { teamId: 910301, userId: 900003 }, // roster changed (lost 900004) -> ROSTER_CHANGED
+    ]);
+    prisma.client.playerRating.findMany.mockResolvedValue([
+      { userId: 900003, updatedAt: laterTime }, // profile updated -> PROFILES_UPDATED
+    ]);
+    prisma.client.ruleDocument.findMany.mockResolvedValue([
+      { updatedAt: laterTime },
+    ]);
+    prisma.client.user = { findMany: jest.fn().mockResolvedValue([]) };
+
+    const service = new RegistrationAiReviewService(prisma, aiClient);
+    const listResult = await service.listCategoryReviewRuns(
+      910101,
+      { id: 900002, role: Role.BTC, status: UserStatus.ACTIVE },
+      { page: 1, limit: 10 },
+    );
+
+    expect(listResult.total).toBe(1);
+    expect(listResult.items[0].requestId).toBe('req-run-1');
+    expect(listResult.items[0].isStale).toBe(true);
+    expect(listResult.items[0].staleReasons).toEqual(
+      expect.arrayContaining([
+        'PENDING_REGISTRATIONS_CHANGED',
+        'CATEGORY_QUOTA_CHANGED',
+        'ROSTER_CHANGED',
+        'PROFILES_UPDATED',
+        'CATEGORY_RULES_CHANGED',
+        'APPLICATIONS_UPDATED',
+      ]),
+    );
+
+    const detailResult = await service.getCategoryReviewRunByRequestId(
+      910101,
+      'req-run-1',
+      { id: 900002, role: Role.BTC, status: UserStatus.ACTIVE },
+    );
+    expect(detailResult.requestId).toBe('req-run-1');
+    expect(detailResult.isStale).toBe(true);
+    expect(detailResult.items[0].registrationStatus).toBe(
+      RegistrationStatus.APPROVED,
+    );
+
+    await expect(
+      service.getCategoryReviewRunByRequestId(
+        910101,
+        'other-category-req',
+        { id: 900002, role: Role.BTC, status: UserStatus.ACTIVE },
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });
 

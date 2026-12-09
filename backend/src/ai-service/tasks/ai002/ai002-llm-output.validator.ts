@@ -156,10 +156,13 @@ function validateAndMergeRuleChecks(
       typeof rawCheck.detail === 'string' && rawCheck.detail.trim()
         ? rawCheck.detail.trim()
         : (baselineCheck?.detail ?? 'Cần BTC đối chiếu theo hồ sơ.');
-    const evidenceFromApplication =
-      typeof rawCheck.evidenceFromApplication === 'string' &&
-      rawCheck.evidenceFromApplication.trim()
+    const rawEvidence =
+      typeof rawCheck.evidenceFromApplication === 'string'
         ? rawCheck.evidenceFromApplication.trim()
+        : '';
+    const evidenceFromApplication =
+      rawEvidence && !['null', 'none', 'n/a'].includes(rawEvidence.toLowerCase())
+        ? rawEvidence
         : null;
 
     // Ground ruleName and isRequired strictly from DB input (never let LLM mutate them)

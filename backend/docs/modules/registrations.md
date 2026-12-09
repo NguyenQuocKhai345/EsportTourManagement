@@ -12,9 +12,11 @@ Base path: `/api/v1`
 |---|---|---|---|
 | POST | `/teams/:teamId/registration` | Captain (PLAYER/BTC/ADMIN) | Nộp hồ sơ đăng ký tham gia hạng mục (`BE010`). |
 | POST | `/teams/:teamId/registration/withdraw` | Captain | Rút hồ sơ đăng ký khi còn đang chờ xét duyệt. |
-| GET | `/tournaments/:tournamentId/registrations` | BTC (owner) / Admin | Danh sách hồ sơ đăng ký giải đấu (lọc `categoryId`, `status`, `search`, phân trang), kèm game/type và rank bounds của Category (`BE011`). |
-| GET | `/registrations/:id` | BTC (owner) / Admin / Captain | Xem chi tiết hồ sơ, Category game/type/rank bounds và danh sách thành viên đội. |
-| POST | `/categories/:categoryId/registration-ai-reviews` | BTC (owner) / Admin | Chủ động yêu cầu AI002 đánh giá, xếp hạng và đề xuất các hồ sơ `PENDING` phù hợp nhất cho hạng mục theo số suất trống, điều kiện mềm, `RuleDocument`/`RuleChunk` và 2 nguồn rating; lưu kết quả tham khảo vào `registration_ai_reviews`, không tự duyệt. |
+| GET | `/tournaments/:tournamentId/registrations` | BTC (owner) / Admin | Danh sách hồ sơ đăng ký giải đấu (lọc `categoryId`, `status`, `search`, phân trang), kèm game/type, rank bounds và tóm tắt `latestAiReview` (`BE011` + `AI002`). |
+| GET | `/registrations/:id` | BTC (owner) / Admin / Captain | Xem chi tiết hồ sơ, Category game/type/rank bounds, danh sách thành viên đội và `latestAiReview` (chỉ hiển thị cho BTC/Admin, ẩn với Captain). |
+| POST | `/categories/:categoryId/registration-ai-reviews` | BTC (owner) / Admin | Chủ động yêu cầu AI002 đánh giá, xếp hạng và đề xuất các hồ sơ `PENDING` phù hợp nhất cho hạng mục (cooldown `429` + giới hạn số hồ sơ); lưu kết quả tham khảo vào `registration_ai_reviews`, không tự duyệt. |
+| GET | `/categories/:categoryId/registration-ai-reviews` | BTC (owner) / Admin | Liệt kê lịch sử các lần chạy AI002 của hạng mục (gom theo `requestId`, phân trang) kèm cờ `isStale`/`staleReasons`. |
+| GET | `/categories/:categoryId/registration-ai-reviews/:requestId` | BTC (owner) / Admin | Xem chi tiết 1 lần chạy AI002 của hạng mục theo `requestId` kèm trạng thái live và `isStale`. |
 | POST | `/registrations/:id/approve` | BTC (owner) / Admin | Phê duyệt hồ sơ với kiểm soát quota `maxTeams` bằng row locking (`BE011`). |
 | POST | `/registrations/:id/reject` | BTC (owner) / Admin | Từ chối hồ sơ đăng ký kèm lý do. |
 

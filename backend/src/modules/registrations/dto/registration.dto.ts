@@ -66,3 +66,22 @@ export class RegistrationListQueryDto {
   @IsString()
   search?: string;
 }
+
+export class CategoryAiReviewListQueryDto {
+  @ApiPropertyOptional({ default: 1, description: 'Số trang' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @ApiPropertyOptional({
+    default: 10,
+    description: 'Số lần chạy AI002 trên mỗi trang (tối đa 50)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  limit?: number = 10;
+}

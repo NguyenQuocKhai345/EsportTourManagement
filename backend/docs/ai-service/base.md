@@ -4,7 +4,7 @@
 
 AI Service là một tiến trình NestJS riêng, chạy mặc định ở cổng `8000`. Backend chính tiếp tục chạy mặc định ở cổng `3000` và là cổng duy nhất mà frontend gọi. AI Service chỉ nhận lời gọi nội bộ từ Backend qua secret dùng chung.
 
-Phần hiện tại gồm nền tảng vận hành `AI00x`, **AI001 đầy đủ 3 giai đoạn** (hỗ trợ `rule-based-baseline` khi `AI_PROVIDER=none`, **Hybrid LLM** qua `groq`, `openrouter`, `openai-compatible`, `gemini`, **backup provider dự phòng** khi provider chính gặp lỗi như Gemini 503, cùng API lịch sử/cooldown/isStale ở Backend), và **AI002 Giai đoạn 1 & 2** (xếp hạng & đề xuất các đội `PENDING` phù hợp nhất theo hạng mục, hỗ trợ cả `RULE_BASED_BASELINE` lẫn `HYBRID_LLM` đọc `CategoryEligibilityRule` + `RuleDocument`/`RuleChunk` + `application` với Anti-Hallucination Guard), chưa có RAG. Danh sách capabilities hiện có `AI001` và `AI002` (đều contract version `1.0`). API key của provider chính và dự phòng chỉ nằm ở `backend/.env.ai` phía AI Service; Backend chính không đọc API key. Xem chi tiết tại [ai001.md](./ai001.md) và [ai002.md](./ai002.md).
+Phần hiện tại gồm nền tảng vận hành `AI00x`, **AI001 đầy đủ 3 giai đoạn** và **AI002 đầy đủ 3 giai đoạn** (cả hai đều hỗ trợ `rule-based-baseline` khi `AI_PROVIDER=none`, **Hybrid LLM** qua `groq`, `openrouter`, `openai-compatible`, `gemini`, **backup provider dự phòng** khi provider chính gặp lỗi như Gemini 503, cùng API lịch sử/cooldown/`isStale` ở Backend), chưa có RAG. Danh sách capabilities hiện có `AI001` và `AI002` (đều contract version `1.0`). API key của provider chính và dự phòng chỉ nằm ở `backend/.env.ai` phía AI Service; Backend chính không đọc API key. Xem chi tiết tại [ai001.md](./ai001.md) và [ai002.md](./ai002.md).
 
 ## Sơ đồ luồng
 
@@ -118,6 +118,8 @@ npm run start:ai:dev
 | `AI_FALLBACK_MODEL` | `.env.ai` | Model ID của provider dự phòng (VD: `openai/gpt-oss-120b`). | Bắt buộc khi `AI_FALLBACK_PROVIDER != none` |
 | `AI001_COOLDOWN_SECONDS` | `.env` | Thời gian chờ tối thiểu (giây) giữa 2 lần chạy AI001 của cùng 1 đội; trả `429` nếu gọi sớm hơn (`0` để tắt). | `30` |
 | `AI001_MAX_CANDIDATES` | `.env` | Số lượng ứng viên `PENDING` tối đa trong 1 lần chạy AI001 để bảo vệ token free tier. | `25` |
+| `AI002_COOLDOWN_SECONDS` | `.env` | Thời gian chờ tối thiểu (giây) giữa 2 lần chạy AI002 của cùng 1 hạng mục; trả `429` nếu gọi sớm hơn (`0` để tắt). | `30` |
+| `AI002_MAX_REGISTRATIONS` | `.env` | Số lượng hồ sơ `PENDING` tối đa trong 1 lần chạy AI002 để bảo vệ token free tier (`0` để không giới hạn). | `20` |
 
 Khi bật cả `AI_PROVIDER` và `AI_FALLBACK_PROVIDER`, `FallbackAiProvider` tự động chuyển sang provider dự phòng nếu provider chính gặp lỗi (như Gemini `503 high demand` hoặc `429`) và gắn cờ `execution.fallbackUsed: true`, `execution.primaryProvider` vào response. Nếu cả hai đều lỗi (hoặc không có dự phòng), AI Service vẫn trả lỗi rõ ràng (`502`/`503`/`504`) và không tự bịa kết quả.
 

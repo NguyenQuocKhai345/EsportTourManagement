@@ -13,6 +13,7 @@ import { Roles } from '../../auth/decorator/roles';
 import { Role } from '../../generated/prisma/enums';
 import { ResponseMessage } from '../../format-response/success/message-decorator';
 import {
+  CategoryAiReviewListQueryDto,
   RegistrationListQueryDto,
   ReviewRegistrationDto,
   SubmitRegistrationDto,
@@ -100,6 +101,44 @@ export class RegistrationsController {
   ) {
     return this.registrationAiReviewService.reviewCategoryPendingRegistrations(
       categoryId,
+      req.user,
+    );
+  }
+
+  @Get('categories/:categoryId/registration-ai-reviews')
+  @Roles(Role.BTC, Role.ADMIN)
+  @ResponseMessage('Lấy lịch sử AI đánh giá hồ sơ của hạng mục thành công')
+  @ApiOperation({
+    summary:
+      'BTC/Admin xem danh sách lịch sử các lần chạy AI002 của hạng mục kèm cờ isStale/staleReasons (AI002 Phase 3)',
+  })
+  listCategoryAiReviewRuns(
+    @Param('categoryId', ParseIntPipe) categoryId: number,
+    @Query() query: CategoryAiReviewListQueryDto,
+    @Req() req: any,
+  ) {
+    return this.registrationAiReviewService.listCategoryReviewRuns(
+      categoryId,
+      req.user,
+      query,
+    );
+  }
+
+  @Get('categories/:categoryId/registration-ai-reviews/:requestId')
+  @Roles(Role.BTC, Role.ADMIN)
+  @ResponseMessage('Lấy chi tiết lần chạy AI đánh giá hồ sơ thành công')
+  @ApiOperation({
+    summary:
+      'BTC/Admin xem chi tiết 1 lần chạy AI002 theo requestId kèm trạng thái live và cờ isStale (AI002 Phase 3)',
+  })
+  getCategoryAiReviewRun(
+    @Param('categoryId', ParseIntPipe) categoryId: number,
+    @Param('requestId') requestId: string,
+    @Req() req: any,
+  ) {
+    return this.registrationAiReviewService.getCategoryReviewRunByRequestId(
+      categoryId,
+      requestId,
       req.user,
     );
   }

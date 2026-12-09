@@ -565,19 +565,19 @@ export async function seedAi002DemoRegistrations(prisma: PrismaClient) {
           },
           submittedDaysAgo: 1,
         },
-        // SOLO Category #910102: 2 eligible PENDING SOLO registrations (also makes player9 multi-category!)
+        // SOLO Category #910102: 2 eligible PENDING SOLO registrations (uses player6 so player2 in AI002 Clean Squad stays single-category!)
         {
           teamId: aid(311),
           regId: aid(511),
           categoryId: catFcoId,
-          captainId: p(2),
+          captainId: p(6),
           name: 'AI002 Solo Pro',
           tag: 'SPRO',
           teamStatus: 'PENDING',
           regStatus: 'PENDING',
-          memberIds: [p(2)],
+          memberIds: [p(6)],
           application: {
-            captainDiscord: 'syspro_fco',
+            captainDiscord: 'apexace_fco',
             note: 'Sẵn sàng thi đấu FC Online Solo.',
           },
           submittedDaysAgo: 2,

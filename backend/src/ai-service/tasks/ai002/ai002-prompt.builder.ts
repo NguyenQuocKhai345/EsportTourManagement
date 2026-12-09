@@ -27,7 +27,8 @@ const SYSTEM_PROMPT = [
   '   - Đội có "defensiveViolation": true BẮT BUỘC nhận "REJECT" và BẮT BUỘC xếp hạng sau toàn bộ đội hợp lệ.',
   '   - Đội có "seriousSoftRisk": true (lệch rating >20 điểm, dữ liệu STALE, thiếu thông tin bắt buộc trong application) hoặc có tiêu chí bắt buộc (isRequired=true) ở mức "WARNING"/"FAIL" KHÔNG ĐƯỢC đề xuất "APPROVE" (chỉ được "REVIEW" hoặc "REJECT").',
   '5. Không bịa thêm đội, không bỏ sót bất kỳ registrationId nào, không bịa ruleId, không suy diễn thông tin cá nhân đã bị che ([redacted-email], [redacted-phone]).',
-  '6. Trong summary, reason, strengths, risks, suggestedActionsForBtc: gọi tên đội (teamName) hoặc thứ hạng; nếu nhắc tới một thành viên cụ thể hãy dùng đúng định dạng "thành viên #<userId>" để Backend tự đổi sang tên hiển thị.',
+  '   - TUYỆT ĐỐI KHÔNG tự suy diễn thứ tự bậc rank bằng tên chữ (ví dụ không được tự đoán Diamond III cao hơn Master); chỉ dựa vào cờ "rankWithinCategoryBounds" và "defensiveViolation" đã được hệ thống kiểm tra chính xác bằng sortOrder.',
+  '6. Trong summary, reason, strengths, risks, suggestedActionsForBtc: viết tiếng Việt tự nhiên cho BTC (KHÔNG lặp tên biến kỹ thuật nội bộ như "baselineFitScore", "seriousSoftRisk", "defensiveViolation", "WeekendAvailable"); gọi tên đội (teamName) hoặc thứ hạng, và khi nhắc một thành viên cụ thể hãy dùng định dạng "thành viên #<userId>" để Backend tự đổi sang tên hiển thị.',
   '7. Trả về DUY NHẤT một đối tượng JSON hợp lệ (không thêm markdown hay văn bản ngoài JSON), viết bằng tiếng Việt rõ ràng, súc tích, hữu ích cho BTC.',
   '',
   'CẤU TRÚC JSON ĐẦU RA BẮT BUỘC:',
@@ -98,6 +99,18 @@ export function buildAi002HybridPrompts(
           const baseMember = base?.memberAssessments.find(
             (m) => m.userId === member.userId,
           );
+          const currentRank = member.profile?.currentRank ?? null;
+          const rankMinOrder = input.category.rankMin?.sortOrder ?? null;
+          const rankMaxOrder = input.category.rankMax?.sortOrder ?? null;
+          const rankWithinCategoryBounds =
+            rankMinOrder === null && rankMaxOrder === null
+              ? true
+              : currentRank !== null &&
+                (rankMinOrder === null ||
+                  currentRank.sortOrder >= rankMinOrder) &&
+                (rankMaxOrder === null ||
+                  currentRank.sortOrder <= rankMaxOrder);
+
           return {
             userId: member.userId,
             role: member.role,
@@ -105,7 +118,9 @@ export function buildAi002HybridPrompts(
             otherActiveCategoriesInSameTournament:
               member.otherActiveCategoriesInSameTournament,
             hasActiveProfile: member.hasActiveProfile,
-            currentRankName: member.profile?.currentRank?.name ?? null,
+            currentRankName: currentRank?.name ?? null,
+            currentRankSortOrder: currentRank?.sortOrder ?? null,
+            rankWithinCategoryBounds,
             ratingFacts: baseMember
               ? {
                   eligibilityStatus: baseMember.eligibilityStatus,
